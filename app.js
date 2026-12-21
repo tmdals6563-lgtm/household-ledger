@@ -1196,7 +1196,9 @@
   const IMPORT_FIELDS = [
     { key: 'date', label: '거래일', req: true, syn: ['거래일시', '거래일자', '거래일', '이용일시', '이용일자', '이용일', '승인일시', '승인일자', '승인일', '결제일자', '결제일', '매출일자', '매출일', '사용일자', '사용일', '일시', '날짜', '일자'] },
     { key: 'merchant', label: '가맹점·내용', req: true, syn: ['가맹점명', '가맹점', '이용가맹점', '사용처', '상호명', '상호', '내용', '적요', '거래내용', '거래처', '업체명'] },
-    { key: 'amount', label: '금액', req: true, syn: ['이용금액', '승인금액', '결제금액', '거래금액', '사용금액', '청구금액', '금액', '결제원금', '이용내역'] },
+    { key: 'amount_out', label: '출금액(은행)', req: false, syn: ['출금액', '출금', '지급액', '지급', '인출금액'] },
+    { key: 'amount_in', label: '입금액(은행)', req: false, syn: ['입금액', '입금', '맡기신금액', '받은금액'] },
+    { key: 'amount', label: '금액(카드)', req: true, syn: ['이용금액', '승인금액', '결제금액', '거래금액', '사용금액', '청구금액', '금액', '결제원금', '이용내역', '승인내역'] },
     { key: 'kind', label: '구분(취소·할부 등)', req: false, syn: ['구분', '거래구분', '매출구분', '결제구분', '승인구분', '취소여부', '유형'] },
     { key: 'months', label: '할부개월', req: false, syn: ['할부개월', '할부기간', '할부', '개월수', '개월'] },
     { key: 'account', label: '카드명(참고)', req: false, syn: ['카드명', '카드종류', '카드', '결제수단', '카드번호'] },
@@ -1316,14 +1318,23 @@
     const get = k => (mapping[k] != null && mapping[k] >= 0) ? row[mapping[k]] : null;
     const d = parseLedgerDate(get('date'));
     if (!d) return { skip: '날짜 인식 실패' };
-    const a = parseLedgerAmount(get('amount'));
+    let a = parseLedgerAmount(get('amount'));
+    let forcedType = null;
+    if (!a) {
+      const outV = parseLedgerAmount(get('amount_out'));
+      const inV = parseLedgerAmount(get('amount_in'));
+      if (outV) { a = { amount: outV.amount, negative: false }; forcedType = 'expense'; }
+      else if (inV) { a = { amount: inV.amount, negative: false }; forcedType = 'income'; }
+    }
     if (!a) return { skip: '금액 인식 실패' };
     const merchant = String(get('merchant') ?? '').replace(/\s+/g, ' ').trim() || null;
     const kindStr = String(get('kind') ?? '') + ' ' + String(get('memo') ?? '');
     let months = Math.max(parseMonths(get('months')), parseMonths(kindStr));
     let type = 'expense';
     let memo = get('memo') != null ? String(get('memo')).trim() : '';
-    if (a.negative || /취소|환불/.test(kindStr)) { type = 'income'; memo = memo || '명세서 취소·환불'; }
+    if (forcedType === 'income') { type = 'income'; }
+    else if (forcedType === 'expense') { type = 'expense'; }
+    else if (a.negative || /취소|환불/.test(kindStr)) { type = 'income'; memo = memo || '명세서 취소·환불'; }
     return {
       occurred_at: `${d.date}T${d.time || '12:00:00'}+09:00`,
       date: d.date, time: d.time ? d.time.slice(0, 5) : '',
