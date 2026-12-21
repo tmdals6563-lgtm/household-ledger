@@ -1348,7 +1348,7 @@
   function loadImportSheet() {
     const st = S.importState;
     const ws = st.workbook.Sheets[st.sheetName];
-    st.rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: false });
+    st.rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: true });
     const det = detectHeader(st.rows);
     st.headerIdx = det.idx; st.mapping = det.mapping;
     st.parsed = computeImportParsed();
