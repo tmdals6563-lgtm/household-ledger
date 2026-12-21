@@ -267,7 +267,7 @@
           }
           S.loginBusy = false; render(); return;
         }
-        S.loginErr = r.error === 'auth' ? 'PIN이 맞지 않아요' : r.error === 'not_initialized' ? '아직 초기 설정이 필요해요' : '열 수 없어요';
+        S.loginErr = (r.error === 'wrong_pin' || r.error === 'auth') ? 'PIN이 맞지 않아요' : r.error === 'not_initialized' ? '아직 초기 설정이 필요해요' : '열 수 없어요';
       } catch (e) { S.loginErr = e.message; }
       S.loginBusy = false; render();
     });
@@ -1565,7 +1565,7 @@
             const ms = [...new Set((v.transactions || []).map(t => dateKey(t.occurred_at).slice(0, 7)))];
             S.dateMonth = ms.includes(nowMonthKST()) ? nowMonthKST() : (ms.sort().reverse()[0] || nowMonthKST());
           } else {
-            S.dateErr = r.error === 'auth' ? 'PIN이 맞지 않아요' : r.error === 'date_locked' ? '아직 공유 PIN이 설정되지 않았어요' : '열 수 없어요';
+            S.dateErr = (r.error === 'wrong_pin' || r.error === 'auth') ? 'PIN이 맞지 않아요' : r.error === 'date_locked' ? '아직 공유 PIN이 설정되지 않았어요' : '열 수 없어요';
           }
         } catch (e) { S.dateErr = e.message; }
         S.dateBusy = false; render();
