@@ -14,8 +14,9 @@ PIN 잠금, 데이트통장 공유 페이지, MacroDroid 결제 알림 자동입
 | `index.html` | 개인 가계부 앱 셸 (단일 페이지, `?view=date` → `date.html` 리다이렉트) |
 | `app.js` | 대시보드·거래·자산·확인함·데이트통장(공유 설정)·명세서 가져오기·설정 |
 | `date.html` | **데이트통장 · 추억 전용 페이지** (개인 메뉴 없음) — 홈 화면 추가용 메타·manifest·아이콘 |
-| `date.js` | 추억 타임라인(작성·수정·삭제·사진 압축 업로드·지출 연결·합산·검색/월/태그 필터) + 데이트통장 내역 |
-| `date.css` | 데이트 페이지 로즈 테마 스타일 (PC·모바일 반응형) |
+| `date.js` | 추억 타임라인(작성·수정·삭제·사진 압축 업로드·지출 연결·합산·검색/월/태그 필터) + **추억 지도**(Leaflet·OSM 무료 타일, 위치 핀·하단 시트·지도 클릭 기록·장소 검색/미니 지도 피커, Photon→Nominatim 무료 지오코딩) + 데이트통장 내역 |
+| `date.css` | 데이트 페이지 로즈 테마 스타일 (PC·모바일 반응형) + 지도/마커/시트/위치 피커 스타일 |
+| `vendor/leaflet/` | Leaflet 1.9.4 로컬 번들(`leaflet.js`·`leaflet.css`·이미지) — API 키·CDN 의존 없음 |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
 | `date-favicon.svg` · `date-icon-*.png` · `date-manifest.webmanifest` | 데이트 페이지 파비콘·홈 화면 아이콘·PWA manifest |
@@ -28,4 +29,5 @@ PIN 잠금, 데이트통장 공유 페이지, MacroDroid 결제 알림 자동입
 - 데이트통장 페이지(`date.html`)는 전용 PIN(`ledger_date_login`) → `date` 스코프 토큰만 씁니다.
   `ledger_date_view` RPC 가 `is_date_shared = true` 인 계좌·카드의 잔액과 내역만 반환하며, 개인 지출·수입·자산·대출은 서버 수준에서 조회되지 않습니다. `date` 토큰으로 개인 전용 RPC(계좌·거래 목록·설정 등)를 호출하면 모두 `auth` 로 거부됩니다.
 - 추억(`ledger_date_memories`)·사진(`ledger_date_memory_photos`, 최대 너비 1200px JPEG + 480px 썸네일 bytea)·거래 연결(`ledger_transactions.memory_id`)도 RPC(`ledger_date_memory_*`, `ledger_date_photo_*`, `ledger_date_tx_link`)로만 접근합니다. `ledger_date_tx_link` 는 데이트통장에 공유된 거래만 연결할 수 있습니다.
+- 추억 위치(`lat`·`lng`, double precision)는 `ledger_date_view` 가 함께 반환하고 `ledger_date_memory_save` 가 범위(-90..90 / -180..180, 둘 다 또는 없음)를 검증해 소수점 6자리로 저장합니다. 지도 타일은 OpenStreetMap 표준 타일(실패 시 OSM.de 폴백), 장소 검색은 Photon(무료·키 없음, CORS 허용) → Nominatim 폴백을 브라우저에서 직접 호출합니다(키·과금·서버 프록시 없음).
 - `webhook_secret`, DB 비밀번호, 초기 PIN 등은 저장소가 아닌 로컬 `work_ledger/supabase/CREDENTIALS.md` 에만 있습니다.
