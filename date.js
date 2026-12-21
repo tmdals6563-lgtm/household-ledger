@@ -157,8 +157,10 @@
     tab: 'memories',
     memMonth: 'all', memTag: 'all', memQuery: '',
     memView: 'timeline',          // 추억 탭 보기: 'timeline' | 'map'
-    mapSido: null,                // 색칠 지도에서 선택한 시·도 이름(또는 '해외')
-    mapSigungu: null,             // 선택한 시·군·구 이름
+    mapStep: 1,                   // 색칠 지도 단계: 1 = 전국 시·도 선택, 2 = 선택한 시·도의 시·군·구
+    mapSido: null,                // Step 1에서 고른 시·도 이름(또는 '해외' 패널이 열린 상태)
+    mapSidoPrev: null,            // 해외 패널을 닫거나 Step 2에서 돌아올 때 되돌아갈 국내 시·도
+    mapSigungu: null,             // Step 2에서 선택한 시·군·구 이름
     mapFocusMem: null,            // 저장·상세에서 지도로 이동할 때 강조할 추억 id
     ledgerMonth: nowMonthKST(),
     loginErr: '', loginBusy: false,
@@ -411,16 +413,13 @@
     return `--ar:${ar};--vbw:${vb[2]};--vbh:${vb[3]};aspect-ratio:${vb[2]} / ${vb[3]};max-width:calc(var(--map-maxh, 520px) * ${ar});`;
   }
 
-  function defaultMapSido() {
-    const list = S.data.memories.slice().sort(byDateDesc);
-    for (const m of list) if (m.sido && m.sido !== OVERSEAS && SIDO_SET.has(m.sido)) return m.sido;
-    return '서울특별시';
-  }
   function ensureMapSelection() {
-    if (!S.mapSido || (S.mapSido !== OVERSEAS && !SIDO_SET.has(S.mapSido))) S.mapSido = defaultMapSido();
-    if (S.mapSido === OVERSEAS) { S.mapSigungu = null; return; }
+    if (S.mapSido === OVERSEAS) { S.mapSigungu = null; S.mapStep = 1; return; }
+    if (S.mapSido && !SIDO_SET.has(S.mapSido)) { S.mapSido = null; S.mapSigungu = null; }
+    if (!S.mapSido) { S.mapSigungu = null; S.mapStep = 1; return; }
     const names = sigunguNamesOf(S.mapSido);
     if (S.mapSigungu && !names.includes(S.mapSigungu)) S.mapSigungu = null;
+    if (S.mapStep !== 2) S.mapStep = 1;
   }
 
   function sidoMapHTML(c) {
@@ -447,6 +446,7 @@
     const d = sidoDetail(sidoName);
     const vb = d.viewBox;
     const visited = d.sigungu.filter(g => (c.sigungu.get(sidoName + '|' + g.name) || 0) > 0).length;
+    const sidoMem = c.sido.get(sidoName) || 0;
     let paths = '';
     for (const g of d.sigungu) {
       if (!g.path) continue;
@@ -463,19 +463,25 @@
       }).join('');
       return `<div class="d-inset" style="width:${w}px"><div class="d-inset-title">${esc(ins.label)}</div><svg viewBox="0 0 ${ins.width} ${ins.height}" style="width:${Math.round(w * 0.86)}px;aspect-ratio:${ins.width} / ${ins.height}" role="img" aria-label="${esc(ins.label)}">${pieces}</svg></div>`;
     }).join('');
-    return `<div class="d-mapcard-head">
-        <div class="d-mapcard-title"><h3>› ${esc(sidoName)}</h3><small>${d.sigungu.length}개 시·군·구 · 다녀온 곳 ${visited}곳</small></div>
+    return `<div class="d-mapstep" id="map-step-2" data-step="2">
+      <div class="d-step2bar d-mapcard-wide" id="map-step2-bar">
+        <button type="button" class="d-backbtn" data-act="map-back" id="map-back-btn">← 전국 시·도로 돌아가기</button>
+        <div class="d-step2title"><h3 id="map-step2-sido"><span class="d-step-pill">2단계</span> 📍 ${esc(sidoName)}</h3><small>${d.sigungu.length}개 시·군·구 · 다녀온 곳 ${visited}곳 · 추억 ${sidoMem}개</small></div>
         <select class="select d-map-select" id="map-sigungu-sel" data-change="map-sigungu" aria-label="시·군·구 선택">
           <option value="">시·군·구 선택</option>
           ${d.sigungu.map(g => `<option value="${esc(g.name)}" ${S.mapSigungu === g.name ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
         </select>
       </div>
-      <div class="d-mapstage d-mapstage-detail" id="detail-stage" data-vb="${vb.join(',')}" data-sido="${esc(sidoName)}" style="${stageStyle(vb)}">
-        <svg class="d-svg" id="detail-map" viewBox="${vb.join(' ')}" role="img" aria-label="${esc(sidoName)} 시·군·구 지도">${paths}</svg>
-        <div class="d-maplabels" id="detail-labels"></div>
-        ${insets}
-      </div>
-      <div class="d-maplegend">색이 진할수록 추억이 많아요 · 이름이 가려진 작은 지역은 탭해 보세요</div>`;
+      <section class="d-mapcard d-mapcard-wide" id="map-card-detail">
+        <div class="d-mapstage d-mapstage-detail" id="detail-stage" data-vb="${vb.join(',')}" data-sido="${esc(sidoName)}" style="${stageStyle(vb)}">
+          <svg class="d-svg" id="detail-map" viewBox="${vb.join(' ')}" role="img" aria-label="${esc(sidoName)} 시·군·구 지도">${paths}</svg>
+          <div class="d-maplabels" id="detail-labels"></div>
+          ${insets}
+        </div>
+        <div class="d-maplegend">색이 진할수록 추억이 많아요 · 이름이 가려진 작은 지역은 탭해 보세요</div>
+      </section>
+      ${regionPanelHTML(c)}
+    </div>`;
   }
 
   function regionPanelHTML(c) {
@@ -501,33 +507,51 @@
       <div id="map-overseas-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:26px 14px"><span class="big">✈️</span>아직 기록한 해외 추억이 없어요</div></div>`}</div>`;
   }
 
+  function mapStatsHTML(c) {
+    const isOv = S.mapSido === OVERSEAS;
+    return `<div class="d-mapstats" id="map-stats">
+        <div class="d-mapstat" id="map-stat-sido">다녀온 시·도 <b>${c.visitedSido}</b> / 17</div>
+        <div class="d-mapstat" id="map-stat-sigungu">다녀온 시·군·구 <b>${c.visitedSigungu}</b>곳</div>
+        <div class="d-mapstat" id="map-stat-overseas">해외 <b>${c.overseas}</b>곳</div>
+        <button type="button" class="d-overseas-chip${isOv ? ' on' : ''}" data-act="map-overseas" id="map-overseas-chip" aria-pressed="${isOv}">✈️ 해외</button>
+      </div>`;
+  }
+
+  function mapStep1HTML(c) {
+    const isOv = S.mapSido === OVERSEAS;
+    const sel = !isOv && S.mapSido && SIDO_SET.has(S.mapSido) ? S.mapSido : null;
+    const d = sel ? sidoDetail(sel) : null;
+    const visitedSg = sel && d ? d.sigungu.filter(g => (c.sigungu.get(sel + '|' + g.name) || 0) > 0).length : 0;
+    const memCount = sel ? (c.sido.get(sel) || 0) : 0;
+    const info = sel
+      ? `<div class="d-stepinfo" id="map-step1-info"><b id="map-step1-sido">📍 ${esc(sel)}</b><span id="map-step1-sub">다녀온 시·군·구 ${visitedSg}곳 · 추억 ${memCount}개</span></div>`
+      : `<div class="d-stepinfo is-empty" id="map-step1-info"><b id="map-step1-sido">시·도를 선택하세요</b><span id="map-step1-sub">지도에서 시·도를 누르거나 드롭다운에서 고르면 시·군·구 지도로 이어져요</span></div>`;
+    return `<div class="d-mapstep" id="map-step-1" data-step="1">
+        <section class="d-mapcard d-mapcard-wide" id="map-card-sido">
+          <div class="d-mapcard-head">
+            <div class="d-mapcard-title"><h3><span class="d-step-pill">1단계</span> 전국 시·도 선택</h3><small>시·도를 누르거나 드롭다운에서 고르세요</small></div>
+            <select class="select d-map-select" id="map-sido-sel" data-change="map-sido" aria-label="시·도 선택">
+              <option value="" ${sel ? '' : 'selected'}>시·도 선택</option>
+              ${SIDO_LIST.map(s => `<option value="${esc(s.name)}" ${sel === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            </select>
+          </div>
+          ${sidoMapHTML(c)}
+          <div class="d-maplegend"><span class="d-lg"><i class="d-sw lv0"></i>안 가본 곳</span><span class="d-lg"><i class="d-sw lv1"></i>1</span><span class="d-lg"><i class="d-sw lv3"></i>2~4</span><span class="d-lg"><i class="d-sw lv4"></i>5+</span></div>
+        </section>
+        ${isOv ? `<section class="d-mapcard d-mapcard-wide" id="map-card-overseas">${overseasPanelHTML()}</section>` : `<div class="d-stepbar d-mapcard-wide" id="map-step1-bar">
+          ${info}
+          <button type="button" class="d-nextbtn" data-act="map-next" id="map-next-btn"${sel ? '' : ' disabled'} aria-disabled="${sel ? 'false' : 'true'}">${sel ? `다음 · ${esc(sel)} 시·군·구 보기 →` : '다음 · 시·도 선택 →'}</button>
+        </div>`}
+      </div>`;
+  }
+
   function mapViewHTML() {
     ensureMapSelection();
     const c = mapCounts();
-    const isOv = S.mapSido === OVERSEAS;
-    return `<div class="d-mapview" id="d-mapview">
-        <div class="d-mapstats" id="map-stats">
-          <div class="d-mapstat" id="map-stat-sido">다녀온 시·도 <b>${c.visitedSido}</b> / 17</div>
-          <div class="d-mapstat" id="map-stat-sigungu">다녀온 시·군·구 <b>${c.visitedSigungu}</b>곳</div>
-          <div class="d-mapstat" id="map-stat-overseas">해외 <b>${c.overseas}</b>곳</div>
-          <button type="button" class="d-overseas-chip${isOv ? ' on' : ''}" data-act="map-overseas" id="map-overseas-chip" aria-pressed="${isOv}">✈️ 해외</button>
-        </div>
-        <div class="d-mapgrid">
-          <section class="d-mapcard" id="map-card-sido">
-            <div class="d-mapcard-head">
-              <div class="d-mapcard-title"><h3>전국 지도</h3><small>시·도를 누르면 자세히 볼 수 있어요</small></div>
-              <select class="select d-map-select" id="map-sido-sel" data-change="map-sido" aria-label="시·도 선택">
-                ${SIDO_LIST.map(s => `<option value="${esc(s.name)}" ${!isOv && S.mapSido === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
-            </div>
-            ${sidoMapHTML(c)}
-            <div class="d-maplegend"><span class="d-lg"><i class="d-sw lv0"></i>안 가본 곳</span><span class="d-lg"><i class="d-sw lv1"></i>1</span><span class="d-lg"><i class="d-sw lv3"></i>2~4</span><span class="d-lg"><i class="d-sw lv4"></i>5+</span></div>
-          </section>
-          <section class="d-mapcard" id="map-card-detail">
-            ${isOv ? overseasPanelHTML() : detailMapCardHTML(c)}
-          </section>
-        </div>
-        ${isOv ? '' : regionPanelHTML(c)}
+    const step = (S.mapStep === 2 && S.mapSido && S.mapSido !== OVERSEAS && SIDO_SET.has(S.mapSido)) ? 2 : 1;
+    return `<div class="d-mapview" id="d-mapview" data-step="${step}">
+        ${mapStatsHTML(c)}
+        ${step === 2 ? detailMapCardHTML(c) : mapStep1HTML(c)}
       </div>`;
   }
 
@@ -1128,8 +1152,13 @@
       closeModal();
       await loadData();
       S.mapFocusMem = d.id;
-      if (d.sido === OVERSEAS) { S.mapSido = OVERSEAS; S.mapSigungu = null; }
-      else if (d.sido && SIDO_SET.has(d.sido)) { S.mapSido = d.sido; S.mapSigungu = d.sigungu && sigunguNamesOf(d.sido).includes(d.sigungu) ? d.sigungu : null; }
+      if (d.sido === OVERSEAS) {
+        S.mapSidoPrev = (S.mapSido && SIDO_SET.has(S.mapSido)) ? S.mapSido : S.mapSidoPrev;
+        S.mapSido = OVERSEAS; S.mapSigungu = null; S.mapStep = 1;
+      } else if (d.sido && SIDO_SET.has(d.sido)) {
+        S.mapSido = d.sido; S.mapSidoPrev = d.sido; S.mapStep = 2;
+        S.mapSigungu = (d.sigungu && sigunguNamesOf(d.sido).includes(d.sigungu)) ? d.sigungu : null;
+      }
       keepScrollRender();
       toast(wasNew ? '추억을 추가했어요' : '추억을 수정했어요');
     } catch (e) {
@@ -1186,7 +1215,7 @@
         localStorage.removeItem(DATE_TOKEN_KEY);
         clearPhotoCache(); closeDraftCleanup();
         S.token = null; S.modal = null; S.tab = 'memories'; S.memQuery = ''; S.memMonth = 'all'; S.memTag = 'all';
-        S.memView = 'timeline'; S.mapSido = null; S.mapSigungu = null; S.mapFocusMem = null;
+        S.memView = 'timeline'; S.mapStep = 1; S.mapSido = null; S.mapSidoPrev = null; S.mapSigungu = null; S.mapFocusMem = null;
         S.data = { accounts: [], transactions: [], memories: [] };
         render();
         break;
@@ -1210,8 +1239,21 @@
         const sido = el.dataset.sido;
         if (!sido || !SIDO_SET.has(sido)) break;
         if (S.mapSido !== sido) { S.mapSido = sido; S.mapSigungu = null; }
-        S.mapFocusMem = null;
+        S.mapSidoPrev = sido;
+        S.mapStep = 1; S.mapFocusMem = null;
         keepScrollRender();
+        break;
+      }
+      case 'map-next': {
+        const sido = S.mapSido;
+        if (!sido || sido === OVERSEAS || !SIDO_SET.has(sido)) break;
+        S.mapStep = 2; S.mapSigungu = null; S.mapFocusMem = null; S.mapSidoPrev = sido;
+        render(); scrollToMap();
+        break;
+      }
+      case 'map-back': {
+        S.mapStep = 1; S.mapSigungu = null; S.mapFocusMem = null;
+        render(); scrollToMap();
         break;
       }
       case 'map-sigungu-pick': {
@@ -1225,8 +1267,13 @@
         break;
       }
       case 'map-overseas': {
-        S.mapSido = S.mapSido === OVERSEAS ? defaultMapSido() : OVERSEAS;
-        S.mapSigungu = null; S.mapFocusMem = null;
+        if (S.mapSido === OVERSEAS) {
+          S.mapSido = (S.mapSidoPrev && SIDO_SET.has(S.mapSidoPrev)) ? S.mapSidoPrev : null;
+        } else {
+          S.mapSidoPrev = (S.mapSido && SIDO_SET.has(S.mapSido)) ? S.mapSido : null;
+          S.mapSido = OVERSEAS;
+        }
+        S.mapStep = 1; S.mapSigungu = null; S.mapFocusMem = null;
         keepScrollRender();
         break;
       }
@@ -1242,8 +1289,13 @@
         if (!m || !regionLabel(m)) break;
         S.modal = null;
         S.tab = 'memories'; S.memView = 'map';
-        S.mapSido = m.sido === OVERSEAS ? OVERSEAS : m.sido;
-        S.mapSigungu = m.sido === OVERSEAS ? null : (m.sigungu || null);
+        if (m.sido === OVERSEAS) {
+          S.mapSidoPrev = (S.mapSido && SIDO_SET.has(S.mapSido)) ? S.mapSido : S.mapSidoPrev;
+          S.mapSido = OVERSEAS; S.mapStep = 1; S.mapSigungu = null;
+        } else {
+          S.mapSido = m.sido; S.mapSidoPrev = m.sido; S.mapStep = 2;
+          S.mapSigungu = (m.sigungu && sigunguNamesOf(m.sido).includes(m.sigungu)) ? m.sigungu : null;
+        }
         S.mapFocusMem = id;
         render(); scrollToMap();
         break;
@@ -1365,8 +1417,11 @@
         updateDraftTxSummary();
       }
       else if (k === 'map-sido') {
-        const v = el.value;
-        if (SIDO_SET.has(v) && S.mapSido !== v) { S.mapSido = v; S.mapSigungu = null; S.mapFocusMem = null; keepScrollRender(); }
+        const v = el.value || null;
+        if (v && !SIDO_SET.has(v)) return;
+        if (v !== S.mapSido) { S.mapSido = v; S.mapSigungu = null; }
+        if (v) S.mapSidoPrev = v;
+        S.mapStep = 1; S.mapFocusMem = null; keepScrollRender();
       }
       else if (k === 'map-sigungu') {
         S.mapSigungu = el.value || null; S.mapFocusMem = null; keepScrollRender();
