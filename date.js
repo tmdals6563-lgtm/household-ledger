@@ -288,8 +288,10 @@
     if (s && (!e || e === s)) return fullDateLabel(s);
     if (s && e) {
       const nights = Math.round((Date.parse(e + 'T00:00:00+09:00') - Date.parse(s + 'T00:00:00+09:00')) / 86400000);
-      const a = s.slice(0, 4) === e.slice(0, 4) ? shortDate(s) : fullDateLabel(s);
-      return `${a} ~ ${fullDateLabel(e)}${nights > 0 ? ` · ${nights}박 ${nights + 1}일` : ''}`;
+      const sameYear = s.slice(0, 4) === e.slice(0, 4);
+      const a = sameYear ? shortDate(s) : fullDateLabel(s);
+      const b = sameYear ? shortDate(e) : fullDateLabel(e);
+      return `${a} ~ ${b}${nights > 0 ? ` · ${nights}박 ${nights + 1}일` : ''}`;
     }
     return fullDateLabel(s || e);
   }
@@ -372,7 +374,7 @@
       <div class="d-sec-head"><h2>추억 타임라인</h2><button class="btn btn-primary btn-sm" data-act="mem-add" id="btn-mem-add">+ 추억 추가</button></div>
       <section class="card d-filter" id="mem-filter">
         <div class="d-filter-row">
-          <div class="d-search"><input id="mem-search" type="search" data-input="mem-search" placeholder="제목·장소·메모 검색" value="${esc(S.memQuery)}" autocomplete="off" aria-label="추억 검색"></div>
+          <div class="d-search"><input id="mem-search" type="search" data-input="mem-search" placeholder="추억 검색" value="${esc(S.memQuery)}" autocomplete="off" aria-label="추억 검색"></div>
           <select class="select" data-change="mem-month" id="mem-month-sel" aria-label="월 필터">
             <option value="all" ${S.memMonth === 'all' ? 'selected' : ''}>전체 달</option>
             ${months.map(mm => `<option value="${mm}" ${S.memMonth === mm ? 'selected' : ''}>${monthLabel(mm)}</option>`).join('')}
@@ -435,7 +437,7 @@
     const catD = new Map();
     for (const t of spendTx) {
       const k = t.category_name || kindLabel(t.kind);
-      const cur = catD.get(k) || { name: k, color: t.category_color || '#8b95a1', icon: t.category_icon || '❓', amount: 0 };
+      const cur = catD.get(k) || { name: k, color: t.category_color || '#8b95a1', icon: t.category_icon || (t.kind === 'transfer_out' ? '↗️' : '❓'), amount: 0 };
       cur.amount += num(t.amount); catD.set(k, cur);
     }
     const byCat = [...catD.values()].sort((a, b) => b.amount - a.amount);
@@ -544,7 +546,7 @@
     const cur = photos[idx];
     const linked = linkedTxFor(m.id);
     const gallery = cur
-      ? `<div class="d-gallery">
+      ? `<div class="d-gallery has-photo">
           <img data-photo="${cur.id}" alt="${esc(m.title)} 사진 ${idx + 1}" id="gallery-main">
           ${photos.length > 1 ? `<button class="nav prev" data-act="photo-prev" aria-label="이전 사진">‹</button><button class="nav next" data-act="photo-next" aria-label="다음 사진">›</button><span class="counter">${idx + 1} / ${photos.length}</span>` : ''}
         </div>

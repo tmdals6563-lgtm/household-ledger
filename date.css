@@ -47,7 +47,7 @@ body.date-body{background:var(--date-bg)}
 .d-filter{display:flex;flex-direction:column;gap:10px;padding:13px 14px;margin-bottom:14px;border-radius:18px;box-shadow:none}
 .d-filter-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .d-search{position:relative;flex:1;min-width:170px}
-.d-search input{width:100%;height:42px;border-radius:12px;border:1.5px solid var(--gray2);padding:0 12px 0 36px;outline:none;background:#fff}
+.d-search input{width:100%;height:42px;border-radius:12px;border:1.5px solid var(--gray2);padding:0 12px 0 36px;outline:none;background:#fff;font-size:14px}
 .d-search input:focus{border-color:var(--rose);box-shadow:0 0 0 3px var(--rose-weak)}
 .d-search::before{content:"🔍";position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:13px;opacity:.65;pointer-events:none}
 .d-filter select{height:42px;border-radius:12px;font-size:13.5px;width:auto;min-width:116px}
@@ -97,6 +97,7 @@ body.date-body{background:var(--date-bg)}
 
 /* ── 상세 모달 ───────────────────────────── */
 .d-gallery{position:relative;background:#f1f2f4;border-radius:18px;overflow:hidden;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
+.d-gallery.has-photo{background:#171a1f}
 .d-gallery img{width:100%;height:100%;object-fit:contain;background:#15181c;opacity:0;transition:opacity .2s}
 .d-gallery img.loaded{opacity:1}
 .d-gallery .ph{font-size:56px}
@@ -134,16 +135,17 @@ body.date-body{background:var(--date-bg)}
 .d-photo-item{position:relative;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:var(--gray)}
 .d-photo-item img{width:100%;height:100%;object-fit:cover}
 .d-photo-item button{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(25,31,40,.72);color:#fff;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center}
-.d-add-photo{display:flex;align-items:center;justify-content:center;gap:6px;aspect-ratio:1/1;border-radius:12px;border:2px dashed #f3b8c3;background:var(--rose-bg);color:var(--rose-d);font-size:12.5px;font-weight:800;cursor:pointer}
-.d-add-photo input{display:none}
+.d-photo-grid .d-add-photo{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:0;aspect-ratio:1/1;border-radius:12px;border:2px dashed #f3b8c3;background:var(--rose-bg);color:var(--rose-d);font-size:12.5px;font-weight:800;cursor:pointer}
+.d-photo-grid .d-add-photo input{display:none}
 .d-tx-pick{max-height:230px;overflow-y:auto;border:1px solid var(--line);border-radius:14px;padding:2px 12px;background:#fff}
-.d-tx-check{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
-.d-tx-check:last-child{border-bottom:0}
-.d-tx-check input{width:18px;height:18px;accent-color:var(--rose);flex:none}
-.d-tx-check .n{flex:1;min-width:0}
-.d-tx-check .n b{display:block;font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.d-tx-check .n small{color:var(--muted);font-size:11.5px}
-.d-tx-check .a{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* .field label 규칙(0,1,1)보다 높은 특이도가 필요해 .d-tx-pick 안에서 지정 */
+.d-tx-pick .d-tx-check{display:flex;align-items:center;gap:10px;padding:9px 0;margin-bottom:0;border-bottom:1px solid var(--line);font-size:13px;font-weight:400;color:var(--text);cursor:pointer}
+.d-tx-pick .d-tx-check:last-child{border-bottom:0}
+.d-tx-pick .d-tx-check input{width:18px;height:18px;accent-color:var(--rose);flex:none}
+.d-tx-pick .d-tx-check .n{flex:1;min-width:0}
+.d-tx-pick .d-tx-check .n b{display:block;font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.d-tx-pick .d-tx-check .n small{color:var(--muted);font-size:11.5px}
+.d-tx-pick .d-tx-check .a{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .d-progress{font-size:12.5px;color:var(--rose-d);font-weight:700;margin-top:6px}
 
 /* ── 추억 연결 선택 모달 ─────────────────── */
