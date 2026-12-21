@@ -965,8 +965,9 @@
   }
 
   let acting = false;
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'save-date-pin', 'import-run', 'toggle-date', 'del-cat', 'unarchive-acc']);
   async function handleAct(act, el) {
-    if (acting && act !== 'modal-close') return;
+    if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
       case 'tab': {
         S.tab = el.dataset.tab; closeModal(); render(); window.scrollTo(0, 0); break;
