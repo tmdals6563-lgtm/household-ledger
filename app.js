@@ -3,7 +3,6 @@
   'use strict';
 
   const CFG = window.LEDGER_CONFIG;
-  const IS_DATE = new URLSearchParams(location.search).get('view') === 'date';
 
   /* ═══════════════ util ═══════════════ */
   const $ = (s, r = document) => r.querySelector(s);
@@ -87,7 +86,6 @@
     filters: { type: 'all', account: 'all', cat: 'all', q: '' },
     modal: null, importState: null,
     loginErr: '', loginBusy: false,
-    dateToken: null, dateData: null, dateMonth: nowMonthKST(), dateErr: '', dateBusy: false,
   };
 
   const KIND_LABEL = { bank: '은행', card: '카드', cash: '현금', loan: '대출' };
@@ -118,7 +116,6 @@
 
   /* ═══════════════ boot ═══════════════ */
   async function boot() {
-    if (IS_DATE) { await bootDate(); return; }
     const saved = localStorage.getItem('ledger.token.v1');
     if (saved) {
       try {
@@ -163,7 +160,6 @@
   /* ═══════════════ render: root ═══════════════ */
   function render() {
     const app = $('#app');
-    if (IS_DATE) { renderDateView(app); return; }
     if (!S.ready) { app.innerHTML = `<div class="loading"><div class="spinner"></div>불러오는 중…</div>`; return; }
     if (!S.token) { renderAuth(app); renderModal(); return; }
     app.innerHTML = shellHTML();
@@ -250,7 +246,7 @@
         <div class="auth-err">${esc(S.loginErr || '')}</div>
         <button class="btn btn-primary btn-block" type="submit" ${S.loginBusy ? 'disabled' : ''}>${S.loginBusy ? '확인 중…' : '열기'}</button>
       </form>
-      <div class="auth-links">${S.status && S.status.ok ? '가족·지인과 함께 보는 데이트통장은 공유 링크(?view=date)로 열려요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
+      <div class="auth-links">${S.status && S.status.ok ? '가족·지인과 함께 보는 데이트통장은 공유 링크(date.html)로 열려요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
     </div></div>`;
     const form = $('#login-form');
     form.addEventListener('submit', async ev => {
@@ -633,7 +629,7 @@
   function dateTabHTML() {
     const live = S.accounts.filter(a => !a.archived);
     const shared = live.filter(a => a.is_date_shared);
-    const link = location.origin + location.pathname + '?view=date';
+    const link = location.origin + location.pathname.replace(/index\.html$/, '') + 'date.html';
     return `
     <div class="page-head">
       <div><div class="page-title">데이트통장</div><div class="page-sub">지정한 계좌·카드의 잔액과 내역만 상대방과 공유돼요</div></div>
@@ -755,7 +751,7 @@
 
   function renderModal() {
     const root = $('#modal-root'); if (!root) return;
-    if (IS_DATE || !S.modal) { root.innerHTML = ''; document.body.style.overflow = ''; return; }
+    if (!S.modal) { root.innerHTML = ''; document.body.style.overflow = ''; return; }
     const m = S.modal;
     let html = '';
     if (m.type === 'tx') html = txModalHTML(m);
@@ -1133,12 +1129,6 @@
         S.token = null; S.tab = 'dashboard'; S.modal = null; render();
         break;
       }
-      case 'date-logout': {
-        try { await rpc('ledger_logout', { p_token: S.dateToken }); } catch (e) { }
-        localStorage.removeItem('ledger.date_token.v1');
-        S.dateToken = null; S.dateData = null; S.dateErr = ''; render();
-        break;
-      }
       default: break;
     }
   }
@@ -1161,7 +1151,6 @@
       else if (k === 'f-cat') { S.filters.cat = el.value; render(); }
       else if (k === 'tx-type') { syncTxFields(); }
       else if (k === 'acc-kind') { syncAccFields(); }
-      else if (k === 'date-month') { S.dateMonth = el.value; render(); }
       else if (k === 'import-file') { const f = el.files && el.files[0]; if (f) await handleImportFile(f); }
       else if (k === 'import-sheet') { S.importState.sheetName = el.value; loadImportSheet(); renderModal(); }
       else if (k === 'import-header') {
@@ -1505,128 +1494,6 @@
       </div></div>`;
     }
     return '';
-  }
-
-  /* ═══════════════ date view (공유 뷰) ═══════════════ */
-  async function bootDate() {
-    const saved = localStorage.getItem('ledger.date_token.v1');
-    if (saved) {
-      try {
-        const r = await rpc('ledger_date_view', { p_token: saved });
-        if (r && r.ok) { S.dateToken = saved; S.dateData = r; S.ready = true; render(); return; }
-      } catch (e) { /* fall through */ }
-      localStorage.removeItem('ledger.date_token.v1');
-    }
-    try { S.status = await rpc('ledger_status'); }
-    catch (e) { S.status = { ok: false, error: e.message }; }
-    S.ready = true; render();
-  }
-
-  function dateTxRowHTML(t) {
-    const isOut = t.kind === 'expense' || t.kind === 'transfer_out';
-    const isIn = t.kind === 'income' || t.kind === 'transfer_in';
-    const sign = isOut ? '−' : isIn ? '+' : '';
-    const ico = t.category_icon || (t.kind === 'transfer_in' ? '💌' : t.kind === 'transfer_out' ? '↗️' : t.kind === 'income' ? '💰' : '❓');
-    const kindTxt = t.kind === 'transfer_in' ? '충전·입금' : t.kind === 'transfer_out' ? '출금' : t.kind === 'transfer' ? '이체' : t.kind === 'income' ? '입금' : '지출';
-    const sub = [t.category_name || kindTxt];
-    return `<div class="date-tx-row ${t.canceled ? 'canceled' : ''}">
-      <span class="tx-ico" style="background:${hexToSoft(t.category_color || '#8b95a1')}">${ico}</span>
-      <div class="tx-main"><div class="tx-name">${esc(t.merchant || '(' + kindTxt + ')')}</div><div class="tx-sub">${esc(sub.join(' · '))}</div></div>
-      <span class="tx-amt ${isOut ? 'expense' : isIn ? 'income' : 'transfer'}">${sign}${won(t.amount)}</span>
-    </div>`;
-  }
-
-  function renderDateView(app) {
-    if (!S.ready) { app.innerHTML = `<div class="loading"><div class="spinner"></div>불러오는 중…</div>`; return; }
-    if (!S.dateToken) {
-      const locked = S.status && S.status.ok && S.status.date_pin_set === false;
-      app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
-        <div class="auth-logo">💙</div><h1>데이트통장</h1>
-        <p class="auth-sub">${locked ? '아직 공유 PIN이 설정되지 않았어요.' : '공유 PIN을 입력해 주세요'}</p>
-        ${locked ? '' : `<form id="date-login-form">
-          <input id="date-pin" class="pin-input" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" placeholder="••••" ${S.dateBusy ? 'disabled' : ''}>
-          <div class="auth-err">${esc(S.dateErr || '')}</div>
-          <button class="btn btn-primary btn-block" type="submit" ${S.dateBusy ? 'disabled' : ''}>${S.dateBusy ? '확인 중…' : '열기'}</button>
-        </form>`}
-        <div class="auth-links">이 링크에서는 공유된 계좌·카드만 볼 수 있어요</div>
-      </div></div>`;
-      const form = $('#date-login-form');
-      if (form) form.addEventListener('submit', async ev => {
-        ev.preventDefault();
-        const pin = $('#date-pin').value;
-        S.dateBusy = true; S.dateErr = ''; render();
-        try {
-          const r = await rpc('ledger_date_login', { p_pin: pin });
-          if (r.ok) {
-            localStorage.setItem('ledger.date_token.v1', r.token);
-            S.dateToken = r.token;
-            const v = await rpc('ledger_date_view', { p_token: r.token });
-            S.dateData = v;
-            const ms = [...new Set((v.transactions || []).map(t => dateKey(t.occurred_at).slice(0, 7)))];
-            S.dateMonth = ms.includes(nowMonthKST()) ? nowMonthKST() : (ms.sort().reverse()[0] || nowMonthKST());
-          } else {
-            S.dateErr = (r.error === 'wrong_pin' || r.error === 'auth') ? 'PIN이 맞지 않아요' : r.error === 'date_locked' ? '아직 공유 PIN이 설정되지 않았어요' : '열 수 없어요';
-          }
-        } catch (e) { S.dateErr = e.message; }
-        S.dateBusy = false; render();
-      });
-      return;
-    }
-
-    const d = S.dateData || { accounts: [], transactions: [] };
-    const accounts = d.accounts || [], txs = d.transactions || [];
-    const bankBal = sum(accounts.filter(a => a.kind === 'bank' || a.kind === 'cash').map(a => a.balance));
-    const months = [...new Set(txs.map(t => dateKey(t.occurred_at).slice(0, 7)))].sort().reverse();
-    if (!months.includes(S.dateMonth)) S.dateMonth = months.includes(nowMonthKST()) ? nowMonthKST() : (months[0] || nowMonthKST());
-    const mtx = txs.filter(t => dateKey(t.occurred_at).slice(0, 7) === S.dateMonth && !t.canceled);
-    const mExpense = sum(mtx.filter(t => t.kind === 'expense').map(t => t.amount));
-    const mIncome = sum(mtx.filter(t => t.kind === 'income' || t.kind === 'transfer_in').map(t => t.amount));
-    const catD = new Map();
-    for (const t of mtx) {
-      if (t.kind !== 'expense') continue;
-      const k = t.category_name || '미분류';
-      const cur = catD.get(k) || { name: k, color: t.category_color || '#8b95a1', icon: t.category_icon || '❓', amount: 0 };
-      cur.amount += num(t.amount); catD.set(k, cur);
-    }
-    const byCat = [...catD.values()].sort((a, b) => b.amount - a.amount);
-    const groups = {};
-    for (const t of txs.filter(t => dateKey(t.occurred_at).slice(0, 7) === S.dateMonth)) {
-      const ds = dateKey(t.occurred_at); (groups[ds] = groups[ds] || []).push(t);
-    }
-    const days = Object.keys(groups).sort().reverse();
-
-    app.innerHTML = `<div class="date-wrap">
-      <header class="date-head"><div class="brand"><span class="logo">💙</span><span>데이트통장</span></div><button class="btn btn-sm btn-ghost" data-act="date-logout">나가기</button></header>
-      <main class="date-main">
-        <section class="date-hero">
-          <div class="hero-label">함께 쓰는 잔액</div>
-          <div class="hero-value num">${won(bankBal)}</div>
-          <div class="hero-sub">${monthLabel(S.dateMonth)} 함께 쓴 금액 ${won(mExpense)} · 들어온 금액 ${won(mIncome)}</div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h3 class="card-title">공유 계좌·카드</h3><span class="card-more">${accounts.length}개</span></div>
-          ${accounts.length ? accounts.map(a => `<div class="acc-row" style="padding:12px 2px">
-            <span class="acc-dot" style="background:${esc(a.color || '#3182f6')}"></span>
-            <div class="acc-main"><div class="acc-name">${esc(a.name)} <span class="mini-badge">${KIND_LABEL[a.kind] || a.kind}</span></div>${a.kind === 'card' && num(a.credit_limit) > 0 ? `<div class="acc-sub">한도 ${won(a.credit_limit)}</div>` : ''}</div>
-            <div class="acc-amt num">${won(a.balance)}<small>${a.kind === 'card' ? '사용금액' : '잔액'}</small></div>
-          </div>`).join('') : `<div class="empty"><span class="big">💙</span>아직 공유된 계좌·카드가 없어요</div>`}
-        </section>
-        <section class="card">
-          <div class="card-head"><h3 class="card-title">${monthLabel(S.dateMonth)} 지출</h3>
-            ${months.length ? `<select class="select" style="height:36px;width:auto;border-radius:10px;font-size:13px" data-change="date-month">${months.map(m => `<option value="${m}" ${m === S.dateMonth ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>` : ''}
-          </div>
-          ${byCat.length ? `<div class="cat-list">${byCat.map(c => `<div class="cat-row">
-            <span class="cat-ico" style="background:${hexToSoft(c.color)}">${c.icon}</span>
-            <div class="cat-mid"><div class="cat-top"><span class="name">${esc(c.name)}</span><span class="pct">${mExpense ? Math.round(c.amount / mExpense * 1000) / 10 : 0}%</span></div><div class="cat-bar"><span style="width:${mExpense ? Math.max(2, Math.round(c.amount / mExpense * 100)) : 0}%;background:${esc(c.color)}"></span></div></div>
-            <span class="cat-amt num">${won(c.amount)}</span>
-          </div>`).join('')}</div>` : `<div class="empty" style="padding:20px">이 달에는 함께 쓴 내역이 없어요</div>`}
-        </section>
-        <section class="card">
-          <div class="card-head"><h3 class="card-title">사용 내역</h3><span class="card-more">${mtx.length}건</span></div>
-          ${days.length ? days.map(ds => `<div class="tx-date-head" style="padding-top:10px"><span>${niceDate(ds)}</span></div>${groups[ds].map(dateTxRowHTML).join('')}`).join('') : `<div class="empty" style="padding:20px">내역이 없어요</div>`}
-        </section>
-      </main>
-    </div>`;
   }
 
   /* ═══════════════ start ═══════════════ */
