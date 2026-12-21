@@ -1,7 +1,7 @@
 /* 우리의 데이트통장 · 추억 — 전용 페이지 (vanilla JS, Supabase RPC 전용)
  *  - date 스코프 PIN 로그인(ledger_date_login)만 사용
  *  - 개인 가계부(자산·대출·설정·개인 거래) 메뉴/기능 없음
- *  - 추억 타임라인 + 데이트통장 내역(공유 계좌·카드) + 지출 연결
+ *  - 추억 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 데이트통장 내역(공유 계좌·카드) + 지출 연결
  */
 (function () {
   'use strict';
@@ -11,15 +11,6 @@
   const AUTHOR_KEY = 'ledger.date_author.v1';
   const MAX_W = 1200, THUMB_W = 480, Q_FULL = 0.82, Q_THUMB = 0.72;
 
-  /* 무료 지도 설정 — Leaflet 로컬 번들 + 무료 타일(OSM 표준, 실패 시 OSM.de) + 무료 지오코딩(Photon → Nominatim 폴백). API 키·과금 없음 */
-  const LEAF_CFG = {
-    tile: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    tileFallback: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-    attr: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-    koreaCenter: [36.5, 127.8], koreaZoom: 7,
-    geocode: 'https://photon.komoot.io/api/',
-    reverse: 'https://photon.komoot.io/reverse',
-  };
 
   /* ═══════════════ util ═══════════════ */
   const $ = (s, r = document) => r.querySelector(s);
@@ -166,16 +157,13 @@
     tab: 'memories',
     memMonth: 'all', memTag: 'all', memQuery: '',
     memView: 'timeline',          // 추억 탭 보기: 'timeline' | 'map'
-    mapSel: null,                 // 지도에서 선택한 핀(추억) id
-    mapPick: null,                // 지도 빈 곳을 눌러 고른 좌표 { lat, lng }
-    mapFocus: null,               // 저장·상세에서 지도로 이동할 때 포커스할 추억 id
-    locPicker: { open: false, results: [], busy: false, msg: '', query: '', center: null, zoom: null },
+    mapSido: null,                // 색칠 지도에서 선택한 시·도 이름(또는 '해외')
+    mapSigungu: null,             // 선택한 시·군·구 이름
+    mapFocusMem: null,            // 저장·상세에서 지도로 이동할 때 강조할 추억 id
     ledgerMonth: nowMonthKST(),
     loginErr: '', loginBusy: false,
     modal: null, draft: null,
   };
-  let mainMap = null, mainPins = null, mainPickMarker = null;
-  let locMap = null, locMarker = null;
 
   function memoryDate(m) { return m.start_date || (m.created_at ? dateKey(m.created_at) : ''); }
   function memoryMonths() { return [...new Set(S.data.memories.map(m => (memoryDate(m) || '').slice(0, 7)).filter(Boolean))].sort().reverse(); }
@@ -222,13 +210,12 @@
   function render() {
     const app = $('#app');
     if (!S.ready) { app.innerHTML = `<div class="loading"><div class="spinner"></div>불러오는 중…</div>`; return; }
-    if (!S.token) { destroyMainMap(); app.innerHTML = loginHTML(); renderModal(); return; }
-    destroyMainMap();
+    if (!S.token) { app.innerHTML = loginHTML(); renderModal(); return; }
     app.innerHTML = shellHTML();
     const view = $('#view');
     view.innerHTML = S.tab === 'memories' ? memoriesHTML() : ledgerHTML();
     hydratePhotos(app);
-    if (S.tab === 'memories' && S.memView === 'map') initMainMap();
+    if (S.tab === 'memories' && S.memView === 'map') scheduleDetailLabels();
     renderModal();
   }
 
@@ -321,7 +308,7 @@
     if (S.memTag !== 'all') list = list.filter(m => (m.tag || '') === S.memTag);
     const q = S.memQuery.trim().toLowerCase();
     if (q) {
-      list = list.filter(m => [m.title, m.location, m.memo, m.tag, m.author_label].filter(Boolean).join(' ').toLowerCase().includes(q));
+      list = list.filter(m => [m.title, m.location, m.sido, m.sigungu, m.memo, m.tag, m.author_label].filter(Boolean).join(' ').toLowerCase().includes(q));
     }
     list.sort((a, b) => {
       const da = memoryDate(a) || '', db = memoryDate(b) || '';
@@ -350,7 +337,7 @@
         ${chips ? `<div class="d-card-chips">${chips}</div>` : ''}
         <div class="d-card-title">${esc(m.title)}</div>
         <div class="d-card-meta">${esc(rangeLabel(m))}</div>
-        ${m.location ? `<div class="d-card-loc">📍 ${esc(m.location)}</div>` : ''}
+        ${regionLine(m) ? `<div class="d-card-loc">📍 ${esc(regionLine(m))}</div>` : ''}
         ${m.memo ? `<div class="d-card-memo">${esc(m.memo)}</div>` : ''}
         <div class="d-card-foot">${foot}</div>
       </div>
@@ -373,202 +360,234 @@
     }).join('');
   }
 
-  /* ═══════════════ 추억 지도 (무료 Leaflet) ═══════════════ */
-  function hasCoords(m) {
-    if (!m || m.lat === null || m.lat === undefined || m.lat === '' || m.lng === null || m.lng === undefined || m.lng === '') return false;
-    const la = Number(m.lat), ln = Number(m.lng);
-    return isFinite(la) && isFinite(ln) && la >= -90 && la <= 90 && ln >= -180 && ln <= 180;
-  }
-  function memLatLng(m) { return [Number(m.lat), Number(m.lng)]; }
+  /* ═══════════════ 대한민국 시·도 / 시·군·구 색칠 지도 (로컬 SVG 번들) ═══════════════ */
+  const KOREA = window.KOREA_MAP_DATA || { meta: { viewBox: [0, 0, 880, 950] }, sido: [], detail: {} };
+  const SIDO_LIST = KOREA.sido || [];
+  const SIDO_NAMES = SIDO_LIST.map(s => s.name);
+  const SIDO_BY_NAME = Object.fromEntries(SIDO_LIST.map(s => [s.name, s]));
+  const SIDO_SET = new Set(SIDO_NAMES);
+  const OVERSEAS = '해외';
+  /* 전국 지도 라벨 위치(지도 단위) — 작은 시·도는 지시선으로 연결해 겹치지 않게 배치 */
+  const SIDO_LABEL_POS = {
+    '11': [338, 148], '21': [640, 592], '22': [552, 452], '23': [215, 160], '24': [300, 585], '25': [330, 412], '26': [648, 512],
+    '29': [310, 342], '31': [400, 232], '32': [530, 120], '33': [455, 298], '34': [232, 326], '35': [350, 468],
+    '36': [305, 640], '37': [605, 330], '38': [478, 585], '39': [274, 862],
+  };
 
-  function pinIcon(m) {
-    const photos = m.photos || [];
-    const first = photos.length ? photos[0].id : null;
-    const face = first
-      ? `<img data-photo="${first}" data-thumb="1" alt="">`
-      : `<span class="d-pin-emoji">${tagEmoji(m.tag)}</span>`;
-    return L.divIcon({
-      className: 'd-pin-wrap',
-      html: `<div class="d-pin${first ? ' has-photo' : ''}${S.mapSel === m.id ? ' on' : ''}"><div class="d-pin-face">${face}</div><span class="d-pin-badge">♥</span></div>`,
-      iconSize: [46, 46], iconAnchor: [23, 23],
-    });
-  }
+  function sidoDetail(name) { const s = SIDO_BY_NAME[name]; return s ? KOREA.detail[s.code] : null; }
+  function sigunguNamesOf(sidoName) { const d = sidoDetail(sidoName); return d ? d.sigungu.map(g => g.name) : []; }
 
-  function mapHTML(pinnedCount) {
-    return `<div class="d-map-wrap" id="mem-map-wrap">
-        <div class="d-map" id="mem-map" role="application" aria-label="추억 지도"></div>
-        <span class="d-map-pill" id="map-count">📍 위치가 있는 추억 ${pinnedCount}개</span>
-        <div class="d-map-sheet" id="map-sheet" hidden></div>
-      </div>
-      <div class="d-map-hint">💡 핀을 누르면 추억이 열리고, 지도의 빈 곳을 누르면 그 자리에 새 추억을 기록할 수 있어요.</div>`;
+  function regionLine(m) {
+    // 카드·상세에 보여 줄 위치 한 줄 (예: '인천광역시 강화군 · 강화 877 스테이' / '프랑스 파리 · 루브르')
+    if (m.sido === OVERSEAS) return [m.sigungu, m.location].filter(Boolean).join(' · ');
+    const head = [m.sido, m.sigungu].filter(Boolean).join(' ');
+    return m.location ? (head ? head + ' · ' + m.location : m.location) : head;
   }
-
-  function mapMemSheetHTML(m) {
-    const photos = m.photos || [];
-    const first = photos.length ? photos[0].id : null;
-    const chips = [
-      m.tag ? `<span class="chip tag">${esc(m.tag)}</span>` : '',
-      m.author_label ? `<span class="chip author">✍️ ${esc(m.author_label)}</span>` : '',
-    ].filter(Boolean).join('');
-    const exp = m.tx_count > 0
-      ? `💳 연결된 지출 ${m.tx_count}건 · <b>${won(m.expense_total)}</b>`
-      : '💳 연결된 지출 없음';
-    return `<div class="d-sheet-card" data-sheet-mem="${m.id}">
-      <div class="d-sheet-top">
-        <button type="button" class="d-sheet-thumb" data-act="map-sheet-open" data-id="${m.id}" aria-label="${esc(m.title)} 상세 보기">
-          ${first ? `<img data-photo="${first}" data-thumb="1" alt="${esc(m.title)} 대표 사진">` : `<span class="ph">${tagEmoji(m.tag)}</span>`}
-        </button>
-        <div class="d-sheet-body" data-act="map-sheet-open" data-id="${m.id}" role="button" tabindex="0">
-          ${chips ? `<div class="d-sheet-chips">${chips}</div>` : ''}
-          <div class="d-sheet-title">${esc(m.title)}</div>
-          <div class="d-sheet-sub">${esc(rangeLabel(m))}</div>
-          ${m.location ? `<div class="d-sheet-sub">📍 ${esc(m.location)}</div>` : ''}
-          <div class="d-sheet-exp">${exp}</div>
-        </div>
-        <button type="button" class="icon-btn d-sheet-x" data-act="map-sheet-close" aria-label="닫기">✕</button>
-      </div>
-      <div class="d-sheet-btns">
-        <button type="button" class="btn btn-sm" data-act="map-sheet-add" data-id="${m.id}" id="map-sheet-add">＋ 이 장소에 새 추억 추가</button>
-        <button type="button" class="btn btn-primary btn-sm" data-act="map-sheet-open" data-id="${m.id}" id="map-sheet-open">자세히 보기</button>
-      </div>
-    </div>`;
+  function regionLabel(m) { // 상세 모달 '지도에서 보기' 가능 여부
+    return !!m && (m.sido === OVERSEAS || (m.sido && SIDO_SET.has(m.sido)));
+  }
+  function byDateDesc(a, b) {
+    const da = memoryDate(a) || '', db = memoryDate(b) || '';
+    if (da !== db) return db.localeCompare(da);
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
   }
 
-  function mapPickSheetHTML() {
-    const p = S.mapPick;
-    return `<div class="d-sheet-card d-sheet-pickcard" id="map-pick-sheet">
-      <div class="d-sheet-top">
-        <div class="d-sheet-thumb pick"><span class="ph">📍</span></div>
-        <div class="d-sheet-body" style="cursor:default">
-          <div class="d-sheet-title">이 자리에 추억을 남겨 볼까요?</div>
-          <div class="d-sheet-sub">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</div>
-        </div>
-        <button type="button" class="icon-btn d-sheet-x" data-act="map-pick-cancel" id="map-pick-cancel" aria-label="닫기">✕</button>
-      </div>
-      <div class="d-sheet-btns">
-        <button type="button" class="btn btn-primary btn-sm btn-block" data-act="map-pick-add" id="map-pick-add">여기에 추억 기록하기</button>
-      </div>
-    </div>`;
-  }
-
-  function updatePinHighlight() {
-    if (!mainPins || !window.L) return;
-    mainPins.eachLayer(layer => {
-      const m = S.data.memories.find(x => x.id === layer._memId);
-      if (m) layer.setIcon(pinIcon(m));
-    });
-    hydratePhotos($('#mem-map'));
-  }
-
-  function showMapSheet() {
-    const box = $('#map-sheet'); if (!box) return;
-    let html = '';
-    if (S.mapPick) html = mapPickSheetHTML();
-    else if (S.mapSel) {
-      const m = S.data.memories.find(x => x.id === S.mapSel);
-      if (m) html = mapMemSheetHTML(m); else S.mapSel = null;
+  function mapCounts() {
+    const sido = new Map(), sigungu = new Map();
+    let overseas = 0;
+    for (const m of S.data.memories) {
+      const sd = m.sido;
+      if (sd === OVERSEAS) { overseas++; continue; }
+      if (!sd || !SIDO_SET.has(sd)) continue;
+      sido.set(sd, (sido.get(sd) || 0) + 1);
+      if (m.sigungu) { const k = sd + '|' + m.sigungu; sigungu.set(k, (sigungu.get(k) || 0) + 1); }
     }
-    box.innerHTML = html;
-    box.hidden = !html;
-    box.classList.toggle('on', !!html);
-    updatePinHighlight();
-    if (html) hydratePhotos(box);
+    return { sido, sigungu, visitedSido: sido.size, visitedSigungu: sigungu.size, overseas };
+  }
+  function regionLevel(n) { return n >= 5 ? 'lv4' : n >= 3 ? 'lv3' : n >= 2 ? 'lv2' : n >= 1 ? 'lv1' : 'lv0'; }
+  function pct(v, total) { return (Math.max(0, Math.min(100, v / total * 100))).toFixed(2); }
+  function stageStyle(vb) {
+    const ar = (vb[2] / vb[3]).toFixed(4);
+    return `--ar:${ar};--vbw:${vb[2]};--vbh:${vb[3]};aspect-ratio:${vb[2]} / ${vb[3]};max-width:calc(var(--map-maxh, 520px) * ${ar});`;
   }
 
-  function updatePickMarker() {
-    if (mainPickMarker) { try { mainMap && mainMap.removeLayer(mainPickMarker); } catch (e) { } mainPickMarker = null; }
-    if (!mainMap || !S.mapPick || !window.L) return;
-    mainPickMarker = L.marker([S.mapPick.lat, S.mapPick.lng], {
-      interactive: false, zIndexOffset: 500,
-      icon: L.divIcon({ className: 'd-pin-wrap', html: '<div class="d-pin pick"><div class="d-pin-face"><span class="d-pin-emoji">＋</span></div></div>', iconSize: [42, 42], iconAnchor: [21, 21] }),
-    }).addTo(mainMap);
+  function defaultMapSido() {
+    const list = S.data.memories.slice().sort(byDateDesc);
+    for (const m of list) if (m.sido && m.sido !== OVERSEAS && SIDO_SET.has(m.sido)) return m.sido;
+    return '서울특별시';
+  }
+  function ensureMapSelection() {
+    if (!S.mapSido || (S.mapSido !== OVERSEAS && !SIDO_SET.has(S.mapSido))) S.mapSido = defaultMapSido();
+    if (S.mapSido === OVERSEAS) { S.mapSigungu = null; return; }
+    const names = sigunguNamesOf(S.mapSido);
+    if (S.mapSigungu && !names.includes(S.mapSigungu)) S.mapSigungu = null;
   }
 
-  function fitMainMap(list) {
-    if (!mainMap || !window.L) return;
-    if (!list.length) { mainMap.setView(LEAF_CFG.koreaCenter, LEAF_CFG.koreaZoom); return; }
-    if (list.length === 1) { mainMap.setView(memLatLng(list[0]), 13); return; }
-    const bounds = L.latLngBounds(list.map(memLatLng));
-    mainMap.fitBounds(bounds, { paddingTopLeft: [44, 64], paddingBottomRight: [44, 140], maxZoom: 13 });
-  }
-
-  function refreshMainPins(fit) {
-    if (!mainMap || !mainPins || !window.L) return;
-    mainPins.clearLayers();
-    const list = filteredMemories().filter(hasCoords);
-    const seen = {};
-    for (const m of list) {
-      const base = memLatLng(m);
-      const key = base[0].toFixed(4) + ',' + base[1].toFixed(4);
-      const n = (seen[key] = (seen[key] || 0) + 1);
-      let lat = base[0], lng = base[1];
-      if (n > 1) { const ang = (n - 1) * 2.1; lat += Math.sin(ang) * 0.00022 * (1 + n * 0.3); lng += Math.cos(ang) * 0.00022 * (1 + n * 0.3); }
-      const marker = L.marker([lat, lng], { icon: pinIcon(m), bubblingMouseEvents: false, title: m.title, alt: m.title });
-      marker._memId = m.id;
-      marker.on('click', ev => {
-        if (ev && ev.originalEvent) L.DomEvent.stopPropagation(ev);
-        S.mapPick = null; updatePickMarker();
-        S.mapSel = m.id; showMapSheet();
-      });
-      mainPins.addLayer(marker);
+  function sidoMapHTML(c) {
+    const vb = KOREA.meta.viewBox;
+    let leaders = '', paths = '', labels = '';
+    for (const s of SIDO_LIST) {
+      const n = c.sido.get(s.name) || 0;
+      const pos = SIDO_LABEL_POS[s.code] || s.anchor;
+      const on = S.mapSido === s.name;
+      if (Math.hypot(pos[0] - s.anchor[0], pos[1] - s.anchor[1]) > 22) {
+        leaders += `<line class="d-leader" x1="${s.anchor[0]}" y1="${s.anchor[1]}" x2="${pos[0]}" y2="${pos[1]}"></line>`;
+      }
+      paths += `<path class="d-region d-sido-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" d="${s.path}"><title>${esc(s.name)} · 추억 ${n}개</title></path>`;
+      labels += `<button type="button" class="d-sido-label ${regionLevel(n)}${n ? ' has' : ''}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" style="left:${pct(pos[0], vb[2])}%;top:${pct(pos[1], vb[3])}%" aria-label="${esc(s.name)} 추억 ${n}개 보기" aria-pressed="${on}"><span class="nm">${esc(s.short)}</span>${n ? `<span class="badge">${n}</span>` : ''}</button>`;
     }
-    const cnt = $('#map-count');
-    if (cnt) cnt.textContent = `📍 위치가 있는 추억 ${list.length}개` + (list.length < S.data.memories.length ? ` · 전체 ${S.data.memories.length}개` : '');
-    if (S.mapSel && !list.some(m => m.id === S.mapSel)) { S.mapSel = null; showMapSheet(); }
-    if (fit) fitMainMap(list);
-    hydratePhotos($('#mem-map'));
+    return `<div class="d-mapstage d-mapstage-sido" id="sido-stage" data-vb="${vb.join(',')}" style="${stageStyle(vb)}">
+        <svg class="d-svg" id="sido-map" viewBox="${vb.join(' ')}" role="img" aria-label="대한민국 시·도 지도">${leaders}${paths}</svg>
+        <div class="d-maplabels" id="sido-labels">${labels}</div>
+      </div>`;
   }
 
-  function disposeLeafletMap(m) {
-    if (!m) return;
-    // Leaflet 은 zoom 애니메이션 종료를 250ms setTimeout 으로 예약하므로, 제거 전에 표시를 꺼서
-    // 사라진 지도(_mapPane 삭제)에 콜백이 실행되며 나는 오류를 막는다.
-    try { m._animatingZoom = false; m.stop(); } catch (e) { }
-    try { m.remove(); } catch (e) { }
+  function detailMapCardHTML(c) {
+    const sidoName = S.mapSido;
+    const d = sidoDetail(sidoName);
+    const vb = d.viewBox;
+    const visited = d.sigungu.filter(g => (c.sigungu.get(sidoName + '|' + g.name) || 0) > 0).length;
+    let paths = '';
+    for (const g of d.sigungu) {
+      if (!g.path) continue;
+      const n = c.sigungu.get(sidoName + '|' + g.name) || 0;
+      const on = S.mapSigungu === g.name;
+      paths += `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(g.name)}" d="${g.path}"><title>${esc(g.name)} · 추억 ${n}개</title></path>`;
+    }
+    const insets = d.insets.map(ins => {
+      const w = Math.max(66, Math.round(ins.width * 0.78));
+      const pieces = ins.pieces.map(pc => {
+        const n = c.sigungu.get(sidoName + '|' + pc.name) || 0;
+        const on = S.mapSigungu === pc.name;
+        return `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(pc.name)}" d="${pc.path}"><title>${esc(pc.name)} · 추억 ${n}개</title></path>`;
+      }).join('');
+      return `<div class="d-inset" style="width:${w}px"><div class="d-inset-title">${esc(ins.label)}</div><svg viewBox="0 0 ${ins.width} ${ins.height}" style="width:${Math.round(w * 0.86)}px;aspect-ratio:${ins.width} / ${ins.height}" role="img" aria-label="${esc(ins.label)}">${pieces}</svg></div>`;
+    }).join('');
+    return `<div class="d-mapcard-head">
+        <div class="d-mapcard-title"><h3>› ${esc(sidoName)}</h3><small>${d.sigungu.length}개 시·군·구 · 다녀온 곳 ${visited}곳</small></div>
+        <select class="select d-map-select" id="map-sigungu-sel" data-change="map-sigungu" aria-label="시·군·구 선택">
+          <option value="">시·군·구 선택</option>
+          ${d.sigungu.map(g => `<option value="${esc(g.name)}" ${S.mapSigungu === g.name ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="d-mapstage d-mapstage-detail" id="detail-stage" data-vb="${vb.join(',')}" data-sido="${esc(sidoName)}" style="${stageStyle(vb)}">
+        <svg class="d-svg" id="detail-map" viewBox="${vb.join(' ')}" role="img" aria-label="${esc(sidoName)} 시·군·구 지도">${paths}</svg>
+        <div class="d-maplabels" id="detail-labels"></div>
+        ${insets}
+      </div>
+      <div class="d-maplegend">색이 진할수록 추억이 많아요 · 이름이 가려진 작은 지역은 탭해 보세요</div>`;
   }
 
-  function destroyMainMap() {
-    disposeLeafletMap(mainMap);
-    mainMap = null; mainPins = null; mainPickMarker = null;
+  function regionPanelHTML(c) {
+    const sidoName = S.mapSido, sg = S.mapSigungu;
+    const list = S.data.memories.filter(m => m.sido === sidoName && (!sg || m.sigungu === sg)).sort(byDateDesc);
+    const where = sg || sidoName;
+    const full = sg ? `${sidoName} ${sg}` : sidoName;
+    return `<section class="d-regionpanel" id="map-region-panel">
+        <div class="d-sec-head d-regionpanel-head">
+          <div class="d-regionpanel-title"><h2 id="map-region-title">📍 ${esc(full)}</h2><span class="sub" id="map-region-count">${list.length ? `추억 ${list.length}개` : '아직 추억 없음'}</span></div>
+          <button type="button" class="btn btn-primary btn-sm" data-act="map-region-add" id="map-region-add-btn">＋ ${esc(where)} 추억 기록하기</button>
+        </div>
+        <div id="map-region-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:24px 14px"><span class="big">💝</span>${esc(full)}에 아직 기록한 추억이 없어요</div></div>`}</div>
+      </section>`;
+  }
+
+  function overseasPanelHTML() {
+    const list = S.data.memories.filter(m => m.sido === OVERSEAS).sort(byDateDesc);
+    return `<div class="d-mapcard-head">
+        <div class="d-mapcard-title"><h3>✈️ 해외여행 추억</h3><small>다녀온 해외 ${list.length}곳</small></div>
+        <button type="button" class="btn btn-primary btn-sm" data-act="map-overseas-add" id="map-overseas-add-btn">＋ 해외 추억 기록하기</button>
+      </div>
+      <div id="map-overseas-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:26px 14px"><span class="big">✈️</span>아직 기록한 해외 추억이 없어요</div></div>`}</div>`;
+  }
+
+  function mapViewHTML() {
+    ensureMapSelection();
+    const c = mapCounts();
+    const isOv = S.mapSido === OVERSEAS;
+    return `<div class="d-mapview" id="d-mapview">
+        <div class="d-mapstats" id="map-stats">
+          <div class="d-mapstat" id="map-stat-sido">다녀온 시·도 <b>${c.visitedSido}</b> / 17</div>
+          <div class="d-mapstat" id="map-stat-sigungu">다녀온 시·군·구 <b>${c.visitedSigungu}</b>곳</div>
+          <div class="d-mapstat" id="map-stat-overseas">해외 <b>${c.overseas}</b>곳</div>
+          <button type="button" class="d-overseas-chip${isOv ? ' on' : ''}" data-act="map-overseas" id="map-overseas-chip" aria-pressed="${isOv}">✈️ 해외</button>
+        </div>
+        <div class="d-mapgrid">
+          <section class="d-mapcard" id="map-card-sido">
+            <div class="d-mapcard-head">
+              <div class="d-mapcard-title"><h3>전국 지도</h3><small>시·도를 누르면 자세히 볼 수 있어요</small></div>
+              <select class="select d-map-select" id="map-sido-sel" data-change="map-sido" aria-label="시·도 선택">
+                ${SIDO_LIST.map(s => `<option value="${esc(s.name)}" ${!isOv && S.mapSido === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+              </select>
+            </div>
+            ${sidoMapHTML(c)}
+            <div class="d-maplegend"><span class="d-lg"><i class="d-sw lv0"></i>안 가본 곳</span><span class="d-lg"><i class="d-sw lv1"></i>1</span><span class="d-lg"><i class="d-sw lv3"></i>2~4</span><span class="d-lg"><i class="d-sw lv4"></i>5+</span></div>
+          </section>
+          <section class="d-mapcard" id="map-card-detail">
+            ${isOv ? overseasPanelHTML() : detailMapCardHTML(c)}
+          </section>
+        </div>
+        ${isOv ? '' : regionPanelHTML(c)}
+      </div>`;
   }
 
   function scrollToMap() {
-    const el = $('#mem-map-wrap');
+    const el = $('#d-mapview');
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'start' }); } catch (e) { el.scrollIntoView(); } }
   }
 
-  function initMainMap() {
-    const el = $('#mem-map'); if (!el || !window.L) return;
-    destroyMainMap();
-    const map = L.map(el, { zoomControl: true, attributionControl: true, minZoom: 4, maxZoom: 19 });
-    mainMap = map;
-    const carto = L.tileLayer(LEAF_CFG.tile, { maxZoom: 19, attribution: LEAF_CFG.attr });
-    const osm = L.tileLayer(LEAF_CFG.tileFallback, { maxZoom: 19, attribution: LEAF_CFG.attr });
-    let tileErrs = 0, fellBack = false;
-    carto.on('tileerror', () => {
-      tileErrs++;
-      if (!fellBack && tileErrs >= 4) {
-        fellBack = true;
-        if (mainMap === map) { try { map.removeLayer(carto); } catch (e) { } osm.addTo(map); }
-      }
-    });
-    carto.addTo(map);
-    mainPins = L.layerGroup().addTo(map);
-    map.on('click', ev => {
-      S.mapSel = null;
-      S.mapPick = { lat: +Number(ev.latlng.lat).toFixed(6), lng: +Number(ev.latlng.lng).toFixed(6) };
-      updatePickMarker();
-      showMapSheet();
-    });
-    refreshMainPins(true);
-    if (S.mapFocus) {
-      const m = S.data.memories.find(x => x.id === S.mapFocus);
-      if (m && hasCoords(m)) { S.mapSel = m.id; S.mapPick = null; map.setView(memLatLng(m), 14); updatePickMarker(); showMapSheet(); }
-      S.mapFocus = null;
-    } else if (S.mapSel) showMapSheet();
-    else if (S.mapPick) { updatePickMarker(); showMapSheet(); }
-    setTimeout(() => { try { if (mainMap === map) map.invalidateSize(); } catch (e) { } }, 60);
+  function scheduleDetailLabels() {
+    const run = () => { try { layoutDetailLabels(); } catch (e) { } };
+    if (window.requestAnimationFrame) requestAnimationFrame(run); else setTimeout(run, 16);
+    setTimeout(run, 80);
   }
+
+  /* 상세 지도 라벨 자동 배치 — 큰 지역부터 겹치지 않게 놓고, 안 들어가는 작은 지역은 선택 시에만 표시 */
+  function layoutDetailLabels() {
+    const stage = $('#detail-stage'); const cont = $('#detail-labels');
+    if (!stage || !cont) return;
+    const sidoName = stage.dataset.sido;
+    const d = sidoDetail(sidoName); if (!d) return;
+    const vb = d.viewBox;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    const c = mapCounts();
+    const sel = S.mapSigungu;
+    cont.innerHTML = '';
+    const items = d.sigungu.slice().sort((a, b) => ((b.name === sel) - (a.name === sel)) || (b.area - a.area));
+    const placed = [];
+    const collides = r => placed.some(p => !(r.x + r.w < p.x - 1 || p.x + p.w < r.x - 1 || r.y + r.h < p.y - 1 || p.y + p.h < r.y - 1));
+    for (const g of items) {
+      if (!g.path) continue; // 섬 inset 전용 지역(울릉군 등)은 inset 에서 선택
+      const n = c.sigungu.get(sidoName + '|' + g.name) || 0;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'd-maplabel' + (g.name === sel ? ' on' : '');
+      b.dataset.act = 'map-sigungu-pick'; b.dataset.sido = sidoName; b.dataset.sigungu = g.name;
+      b.tabIndex = -1;
+      b.innerHTML = `<span>${esc(g.label)}</span>${n ? `<span class="badge">${n}</span>` : ''}`;
+      b.style.left = '0px'; b.style.top = '0px'; b.style.visibility = 'hidden';
+      cont.appendChild(b);
+      const bw = b.offsetWidth, bh = b.offsetHeight;
+      const px = (g.anchor[0] - vb[0]) / vb[2] * w, py = (g.anchor[1] - vb[1]) / vb[3] * h;
+      const r = { x: px - bw / 2, y: py - bh / 2, w: bw, h: bh };
+      const inside = r.x >= 1 && r.y >= 1 && r.x + r.w <= w - 1 && r.y + r.h <= h - 1;
+      const isSel = g.name === sel;
+      if (isSel || (inside && !collides(r))) {
+        b.style.left = px + 'px'; b.style.top = py + 'px'; b.style.visibility = 'visible';
+        placed.push(r);
+      } else {
+        b.remove();
+      }
+    }
+  }
+
+  let mapResizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (S.tab !== 'memories' || S.memView !== 'map') return;
+    clearTimeout(mapResizeTimer);
+    mapResizeTimer = setTimeout(() => { try { layoutDetailLabels(); } catch (e) { } }, 120);
+  });
 
   function memoriesHTML() {
     const memories = S.data.memories;
@@ -578,11 +597,10 @@
     const months = memoryMonths();
     const list = filteredMemories();
     const isMap = S.memView === 'map';
-    const pinnedCount = list.filter(hasCoords).length;
 
     const toggleHTML = `<div class="d-viewtoggle" role="group" aria-label="추억 보기 방식">
         <button type="button" class="${!isMap ? 'on' : ''}" data-act="mem-view" data-val="timeline" id="mem-view-timeline" aria-pressed="${!isMap}">타임라인</button>
-        <button type="button" class="${isMap ? 'on' : ''}" data-act="mem-view" data-val="map" id="mem-view-map" aria-pressed="${isMap}">🗺️ 지도</button>
+        <button type="button" class="${isMap ? 'on' : ''}" data-act="mem-view" data-val="map" id="mem-view-map" aria-pressed="${isMap}">🗺️ 전국 지도</button>
       </div>`;
 
     let body;
@@ -592,19 +610,11 @@
           <div style="margin-top:4px;font-size:12.5px">여행·데이트를 사진과 함께 남겨 보세요</div>
           <div class="d-empty-btns">
             <button class="btn btn-primary" data-act="mem-add" id="btn-mem-add-empty">+ 첫 추억 추가</button>
-            <button class="btn" data-act="mem-view" data-val="map" id="btn-mem-map-empty">🗺️ 지도에서 기록하기</button>
+            <button class="btn" data-act="mem-view" data-val="map" id="btn-mem-map-empty">🗺️ 전국 지도에서 기록하기</button>
           </div>
         </div></div>`;
     } else {
-      body = `
-      <div class="d-sec-head">
-        <h2>${isMap ? '추억 지도' : '추억 타임라인'}</h2>
-        <div class="d-head-actions">
-          ${toggleHTML}
-          <button class="btn btn-primary btn-sm" data-act="mem-add" id="btn-mem-add">+ 추억 추가</button>
-        </div>
-      </div>
-      ${memories.length ? `<section class="card d-filter" id="mem-filter">
+      const filterHTML = (!isMap && memories.length) ? `<section class="card d-filter" id="mem-filter">
         <div class="d-filter-row">
           <div class="d-search"><input id="mem-search" type="search" data-input="mem-search" placeholder="추억 검색" value="${esc(S.memQuery)}" autocomplete="off" aria-label="추억 검색"></div>
           <select class="select" data-change="mem-month" id="mem-month-sel" aria-label="월 필터">
@@ -616,8 +626,17 @@
           <button class="chip ${S.memTag === 'all' ? 'on' : ''}" data-act="set-tag" data-val="all">전체</button>
           ${tags.map(t => `<button class="chip ${S.memTag === t ? 'on' : ''}" data-act="set-tag" data-val="${esc(t)}">${esc(t)}</button>`).join('')}
         </div>` : ''}
-      </section>` : ''}
-      ${isMap ? mapHTML(pinnedCount) : `<div id="mem-timeline">${timelineHTML(list)}</div>`}`;
+      </section>` : '';
+      body = `
+      <div class="d-sec-head">
+        <h2>${isMap ? '전국 지도' : '추억 타임라인'}</h2>
+        <div class="d-head-actions">
+          ${toggleHTML}
+          <button class="btn btn-primary btn-sm" data-act="mem-add" id="btn-mem-add">+ 추억 추가</button>
+        </div>
+      </div>
+      ${filterHTML}
+      ${isMap ? mapViewHTML() : `<div id="mem-timeline">${timelineHTML(list)}</div>`}`;
     }
     return `<section class="d-hero">
         <div class="hero-label">함께 기록한 추억</div>
@@ -725,182 +744,6 @@
       ${listHTML}`;
   }
 
-  /* ═══════════════ 무료 지오코딩 (Photon → Nominatim 폴백) ═══════════════ */
-  function photonParts(p) {
-    const street = [p.street, p.housenumber].filter(Boolean).join(' ');
-    const area = [p.district, p.locality, p.city, p.state].filter(Boolean);
-    const label = [...new Set([p.name, street && street !== p.name ? street : '', ...area, p.country].filter(Boolean))].join(', ');
-    let short = '';
-    if (p.name && p.name !== p.city) short = p.name + (area[0] && area[0] !== p.name ? ', ' + area[0] : '');
-    else short = [p.name, street, ...area].filter(Boolean).slice(0, 2).join(' ');
-    return { name: short || p.name || street || p.city || '선택한 위치', label: label || short };
-  }
-
-  async function geocodeSearch(q) {
-    // 1) Photon (komoot) — 무료·키 없음·CORS 허용
-    try {
-      const res = await fetch(LEAF_CFG.geocode + '?q=' + encodeURIComponent(q) + '&limit=6');
-      if (res.ok) {
-        const data = await res.json();
-        const list = (data.features || []).map(f => {
-          const p = f.properties || {};
-          const c = (f.geometry && f.geometry.coordinates) || [];
-          if (typeof c[0] !== 'number' || typeof c[1] !== 'number') return null;
-          const t = photonParts(p);
-          return { lat: +c[1].toFixed(6), lng: +c[0].toFixed(6), name: String(t.name).slice(0, 80), label: String(t.label).slice(0, 160) };
-        }).filter(Boolean);
-        if (list.length) return list;
-      }
-    } catch (e) { /* 다음 폴백 시도 */ }
-    // 2) Nominatim (OpenStreetMap) 폴백 — CORS 가 막히거나 결과가 없을 때를 대비한 두 번째 경로
-    try {
-      const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ko&countrycodes=kr&limit=6&q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } });
-      if (res.ok) {
-        const data = await res.json();
-        return (Array.isArray(data) ? data : []).map(x => {
-          const lat = Number(x.lat), lng = Number(x.lon);
-          if (!isFinite(lat) || !isFinite(lng)) return null;
-          const nm = String(x.name || x.display_name || '선택한 위치');
-          return { lat: +lat.toFixed(6), lng: +lng.toFixed(6), name: nm.slice(0, 80), label: String(x.display_name || nm).slice(0, 160) };
-        }).filter(Boolean);
-      }
-    } catch (e) { }
-    return [];
-  }
-
-  async function reverseGeocode(lat, lng) {
-    try {
-      const res = await fetch(LEAF_CFG.reverse + '?lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng) + '&limit=1');
-      if (res.ok) {
-        const data = await res.json();
-        const f = (data.features || [])[0];
-        if (f && f.properties) { const t = photonParts(f.properties); return { name: t.name, label: t.label }; }
-      }
-    } catch (e) { }
-    try {
-      const res = await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=ko&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng));
-      if (res.ok) {
-        const d = await res.json();
-        const a = (d && d.address) || {};
-        const nm = (d && d.name) || a.neighbourhood || a.suburb || a.town || a.city || a.county || (d && d.display_name);
-        if (nm) return { name: String(nm).slice(0, 80), label: String((d && d.display_name) || nm).slice(0, 160) };
-      }
-    } catch (e) { }
-    return null;
-  }
-
-  /* ═══════════════ 위치 피커 (작성·수정 모달 미니 지도) ═══════════════ */
-  function locResultsHTML() {
-    const L = S.locPicker;
-    if (!L.results.length) return '';
-    return L.results.map((r, i) => `<button type="button" class="d-loc-res" data-act="loc-pick" data-idx="${i}" id="loc-res-${i}">
-      <b>${esc(r.name)}</b><small>${esc(r.label)}</small>
-    </button>`).join('');
-  }
-
-  function locPickerPanelHTML(d) {
-    const L = S.locPicker;
-    return `<div class="d-locpicker" id="loc-picker">
-      <div class="d-loc-search">
-        <input class="input" id="loc-search" data-input="loc-search" type="search" placeholder="장소·주소 검색 (예: 강화도, 을지로)" value="${esc(L.query)}" autocomplete="off" aria-label="장소 검색" ${d.busy ? 'disabled' : ''}>
-        <button type="button" class="btn btn-sm btn-primary" data-act="loc-search" id="loc-search-btn" ${d.busy || L.busy ? 'disabled' : ''}>${L.busy ? '검색 중…' : '검색'}</button>
-      </div>
-      <div class="d-loc-results" id="loc-results">${L.busy ? '<div class="d-loc-empty">검색 중…</div>' : locResultsHTML()}</div>
-      <div class="d-loc-mini" id="loc-mini-map" aria-label="위치 선택 지도"></div>
-      <div class="d-loc-status" id="loc-status">${esc(L.msg || '지도를 눌러 위치를 찍거나, 핀을 끌어 미세 조정하세요.')}</div>
-    </div>`;
-  }
-
-  function syncDraftLocationUI() {
-    const d = S.draft; if (!d) return;
-    const inp = $('#mem-location'); if (inp && document.activeElement !== inp) inp.value = d.location || '';
-    const coord = $('#loc-coord');
-    if (coord) {
-      const on = d.lat != null && d.lng != null;
-      coord.classList.toggle('on', on);
-      coord.innerHTML = on
-        ? `📍 위치 지정됨 · ${Number(d.lat).toFixed(5)}, ${Number(d.lng).toFixed(5)} <button type="button" data-act="loc-clear" id="loc-clear-btn">지우기</button>`
-        : '위치를 지정하면 추억 지도에 핀으로 표시돼요';
-    }
-    const btn = $('#btn-loc-picker'); if (btn) btn.classList.toggle('on', d.lat != null);
-    const st = $('#loc-status'); if (st && S.locPicker.msg) st.textContent = S.locPicker.msg;
-    if (locMap && locMarker && d.lat != null && d.lng != null) locMarker.setLatLng([Number(d.lat), Number(d.lng)]);
-  }
-
-  function destroyLocMap() {
-    disposeLeafletMap(locMap);
-    locMap = null; locMarker = null;
-  }
-
-  function setLocMarker(lat, lng) {
-    if (!locMap || !window.L) return;
-    if (locMarker) { locMarker.setLatLng([lat, lng]); return; }
-    locMarker = L.marker([lat, lng], {
-      draggable: true, autoPan: true,
-      icon: L.divIcon({ className: 'd-pin-wrap', html: '<div class="d-pin on"><div class="d-pin-face"><span class="d-pin-emoji">📍</span></div></div>', iconSize: [42, 42], iconAnchor: [21, 21] }),
-    });
-    locMarker.on('dragend', () => { const ll = locMarker.getLatLng(); setDraftLatLng(ll.lat, ll.lng, true); });
-    locMarker.addTo(locMap);
-  }
-
-  function initLocMap() {
-    const el = $('#loc-mini-map'); if (!el || !window.L || !S.draft) return;
-    destroyLocMap();
-    const d = S.draft;
-    const has = d.lat != null && d.lng != null;
-    const map = L.map(el, { scrollWheelZoom: false, zoomControl: true, attributionControl: true, minZoom: 4, maxZoom: 19 });
-    locMap = map;
-    L.tileLayer(LEAF_CFG.tile, { maxZoom: 19, attribution: LEAF_CFG.attr }).addTo(map);
-    const center = has ? [Number(d.lat), Number(d.lng)] : (S.locPicker.center || LEAF_CFG.koreaCenter);
-    const zoom = S.locPicker.zoom || (has ? 15 : LEAF_CFG.koreaZoom);
-    map.setView(center, zoom);
-    if (has) setLocMarker(Number(d.lat), Number(d.lng));
-    map.on('click', ev => setDraftLatLng(ev.latlng.lat, ev.latlng.lng, true));
-    map.on('moveend', () => { if (locMap === map) { S.locPicker.center = [map.getCenter().lat, map.getCenter().lng]; S.locPicker.zoom = map.getZoom(); } });
-    setTimeout(() => { try { if (locMap === map) map.invalidateSize(); } catch (e) { } }, 60);
-  }
-
-  function setDraftLatLng(lat, lng, doReverse) {
-    const d = S.draft; if (!d) return;
-    d.lat = +Number(lat).toFixed(6); d.lng = +Number(lng).toFixed(6);
-    S.locPicker.msg = `📍 위치 지정됨 · ${d.lat.toFixed(5)}, ${d.lng.toFixed(5)} · 핀을 끌어 미세 조정할 수 있어요.`;
-    if (locMap) { locMap.panTo([d.lat, d.lng]); if (locMarker) locMarker.setLatLng([d.lat, d.lng]); else setLocMarker(d.lat, d.lng); }
-    $$('#loc-results .d-loc-res').forEach(b => b.classList.remove('on'));
-    syncDraftLocationUI();
-    if (doReverse && !String(d.location || '').trim()) {
-      const lat0 = d.lat, lng0 = d.lng;
-      reverseGeocode(lat0, lng0).then(r => {
-        if (S.draft === d && d.lat === lat0 && d.lng === lng0 && r && r.name && !String(d.location || '').trim()) {
-          d.location = r.name.slice(0, 200);
-          syncDraftLocationUI();
-        }
-      }).catch(() => { });
-    }
-  }
-
-  async function runLocSearch() {
-    const inp = $('#loc-search');
-    const q = String(inp ? inp.value : S.locPicker.query || '').trim();
-    S.locPicker.query = q;
-    if (!q) { toast('검색할 장소를 입력해 주세요', true); if (inp) inp.focus(); return; }
-    if (S.locPicker.busy) return;
-    S.locPicker.busy = true;
-    const btn = $('#loc-search-btn'); const box = $('#loc-results');
-    if (btn) { btn.disabled = true; btn.textContent = '검색 중…'; }
-    if (box) box.innerHTML = '<div class="d-loc-empty">검색 중…</div>';
-    let list = [];
-    try { list = await geocodeSearch(q); } catch (e) { list = []; }
-    S.locPicker.busy = false;
-    if (!(S.modal && S.modal.type === 'mem-edit')) return;
-    S.locPicker.results = list;
-    if (!list.length) S.locPicker.msg = '검색 결과가 없어요. 지도를 눌러 직접 위치를 찍어 보세요.';
-    const btn2 = $('#loc-search-btn'); const box2 = $('#loc-results');
-    if (btn2) { btn2.disabled = false; btn2.textContent = '검색'; }
-    if (box2) box2.innerHTML = list.length ? locResultsHTML() : '<div class="d-loc-empty">검색 결과가 없어요. 지도를 눌러 직접 위치를 찍어 보세요.</div>';
-    if (list.length && locMap && !(S.draft && S.draft.lat != null)) locMap.setView([list[0].lat, list[0].lng], 12);
-    const st = $('#loc-status'); if (st && S.locPicker.msg) st.textContent = S.locPicker.msg;
-  }
-
   /* ═══════════════ modals ═══════════════ */
   function closeDraftCleanup() {
     if (S.draft) {
@@ -920,7 +763,6 @@
 
   function renderModal() {
     const root = $('#modal-root'); if (!root) return;
-    destroyLocMap();
     let html = '';
     if (S.modal) {
       if (S.modal.type === 'mem-view') {
@@ -935,7 +777,6 @@
     root.innerHTML = html;
     document.body.style.overflow = html ? 'hidden' : '';
     if (html) hydratePhotos(root);
-    if (html && S.modal && S.modal.type === 'mem-edit' && S.locPicker.open) initLocMap();
   }
 
   function txExpenseRowHTML(t) {
@@ -978,7 +819,7 @@
         ${gallery}
         <div class="d-view-info">
           <div class="d-view-title">${esc(m.title)}</div>
-          <div class="d-view-meta">${chips}<span>${esc(rangeLabel(m))}</span>${m.location ? `<span>📍 ${esc(m.location)}</span>` : ''}${hasCoords(m) ? `<button type="button" class="d-view-mapbtn" data-act="mem-show-map" data-id="${m.id}" id="mem-show-map-btn">🗺️ 지도에서 보기</button>` : ''}</div>
+          <div class="d-view-meta">${chips}<span>${esc(rangeLabel(m))}</span>${regionLine(m) ? `<span>📍 ${esc(regionLine(m))}</span>` : ''}${regionLabel(m) ? `<button type="button" class="d-view-mapbtn" data-act="mem-show-map" data-id="${m.id}" id="mem-show-map-btn">🗺️ 지도에서 보기</button>` : ''}</div>
           ${m.memo ? `<div class="d-view-memo">${esc(m.memo)}</div>` : ''}
         </div>
         <div class="d-sub-sec">
@@ -1030,16 +871,28 @@
           <div class="field"><label for="mem-start">시작일</label><input class="input" id="mem-start" type="date" data-input="start_date" value="${esc(d.start_date || '')}" ${d.busy ? 'disabled' : ''}></div>
           <div class="field"><label for="mem-end">종료일 (여러 날이면)</label><input class="input" id="mem-end" type="date" data-input="end_date" value="${esc(d.end_date || '')}" ${d.busy ? 'disabled' : ''}></div>
         </div>
-        <div class="field">
-          <label for="mem-location">장소</label>
-          <div class="d-loc-row">
-            <input class="input" id="mem-location" data-input="location" maxlength="200" placeholder="예: 강화도 길상면" value="${esc(d.location)}" ${d.busy ? 'disabled' : ''}>
-            <button type="button" class="btn btn-sm d-loc-btn ${d.lat != null ? 'on' : ''}" data-act="loc-picker-toggle" id="btn-loc-picker" aria-expanded="${S.locPicker.open ? 'true' : 'false'}" ${d.busy ? 'disabled' : ''}>🗺️ 지도에서 위치 찾기</button>
+        <div class="field-row">
+          <div class="field"><label for="mem-sido">시·도</label>
+            <select class="select" id="mem-sido" data-change="draft-sido" ${d.busy ? 'disabled' : ''}>
+              <option value="" ${!d.sido ? 'selected' : ''}>선택 안 함</option>
+              ${SIDO_NAMES.map(sn => `<option value="${esc(sn)}" ${d.sido === sn ? 'selected' : ''}>${esc(sn)}</option>`).join('')}
+              <option value="해외" ${d.sido === OVERSEAS ? 'selected' : ''}>✈️ 해외</option>
+            </select>
           </div>
-          <div class="d-loc-coord ${d.lat != null ? 'on' : ''}" id="loc-coord">${d.lat != null
-            ? `📍 위치 지정됨 · ${Number(d.lat).toFixed(5)}, ${Number(d.lng).toFixed(5)} <button type="button" data-act="loc-clear" id="loc-clear-btn" ${d.busy ? 'disabled' : ''}>지우기</button>`
-            : '위치를 지정하면 추억 지도에 핀으로 표시돼요'}</div>
-          ${S.locPicker.open ? locPickerPanelHTML(d) : ''}
+          <div class="field">
+            ${d.sido === OVERSEAS
+              ? `<label for="mem-sigungu-text">국가·도시</label><input class="input" id="mem-sigungu-text" data-input="sigungu" maxlength="100" placeholder="예: 프랑스 파리" value="${esc(d.sigungu)}" ${d.busy ? 'disabled' : ''}>`
+              : `<label for="mem-sigungu">시·군·구</label>
+                <select class="select" id="mem-sigungu" data-change="draft-sigungu" ${(!d.sido || d.busy) ? 'disabled' : ''}>
+                  <option value="" ${!d.sigungu ? 'selected' : ''}>${d.sido ? '선택 안 함' : '시·도를 먼저 선택'}</option>
+                  ${sigunguNamesOf(d.sido).map(gn => `<option value="${esc(gn)}" ${d.sigungu === gn ? 'selected' : ''}>${esc(gn)}</option>`).join('')}
+                </select>`}
+          </div>
+        </div>
+        <div class="field">
+          <label for="mem-location">세부 장소명</label>
+          <input class="input" id="mem-location" data-input="location" maxlength="200" placeholder="예: 강화 877 스테이 · 을지로 콘부" value="${esc(d.location)}" ${d.busy ? 'disabled' : ''}>
+          <div class="d-hint">시·도·시·군·구는 지도 색칠에 쓰이고, 세부 장소명은 카드에 함께 보여요.</div>
         </div>
         <div class="field-row">
           <div class="field"><label for="mem-tag">태그</label><input class="input" id="mem-tag" data-input="tag" list="mem-tag-list" maxlength="40" placeholder="여행 · 데이트" value="${esc(d.tag)}" ${d.busy ? 'disabled' : ''}>
@@ -1112,15 +965,14 @@
     const linked = mem ? linkedTxFor(mem.id).filter(t => !t.canceled) : [];
     const lastAuthor = localStorage.getItem(AUTHOR_KEY);
     const o = opts || {};
-    const hasOptLatLng = !mem && o.lat != null && o.lng != null && isFinite(Number(o.lat)) && isFinite(Number(o.lng));
     const d = {
       id: mem ? mem.id : null,
       title: mem ? mem.title : '',
       start_date: mem ? (mem.start_date || todayKST()) : todayKST(),
       end_date: mem ? (mem.end_date || '') : '',
+      sido: mem ? (mem.sido || '') : (o.sido || ''),
+      sigungu: mem ? (mem.sigungu || '') : (o.sigungu || ''),
       location: mem ? (mem.location || '') : (o.location || ''),
-      lat: mem ? (hasCoords(mem) ? Number(mem.lat) : null) : (hasOptLatLng ? +Number(o.lat).toFixed(6) : null),
-      lng: mem ? (hasCoords(mem) ? Number(mem.lng) : null) : (hasOptLatLng ? +Number(o.lng).toFixed(6) : null),
       tag: mem ? (mem.tag || '') : '',
       author_label: (mem && mem.author_label) || (lastAuthor === '교영' || lastAuthor === '승민' ? lastAuthor : '승민'),
       memo: mem ? (mem.memo || '') : '',
@@ -1132,7 +984,6 @@
       busy: false, compressing: false, progress: '',
     };
     if (opts && opts.linkTxId) d.linkedTxIds.add(opts.linkTxId);
-    S.locPicker = { open: false, results: [], busy: false, msg: '', query: '', center: null, zoom: null };
     S.draft = d;
     S.modal = { type: 'mem-edit' };
     renderModal();
@@ -1220,16 +1071,16 @@
         title,
         start_date: d.start_date || null,
         end_date: d.end_date || null,
+        sido: String(d.sido || '').trim() || null,
+        sigungu: String(d.sigungu || '').trim() || null,
         location: String(d.location || '').trim() || null,
-        lat: d.lat != null && d.lng != null ? Number(d.lat) : null,
-        lng: d.lat != null && d.lng != null ? Number(d.lng) : null,
         tag: String(d.tag || '').trim() || null,
         author_label: d.author_label || null,
         memo: String(d.memo || '').trim() || null,
       };
       if (d.id) payload.id = d.id;
       const r = await rpc('ledger_date_memory_save', { p_token: S.token, p_memory: payload });
-      if (!r || !r.ok) throw new Error(r && r.error === 'date_range' ? '종료일이 시작일보다 빨라요' : r && r.error === 'bad_location' ? '위치 좌표가 올바르지 않아요' : '추억을 저장하지 못했어요');
+      if (!r || !r.ok) throw new Error(r && r.error === 'date_range' ? '종료일이 시작일보다 빨라요' : r && r.error === 'bad_region' ? '지역을 다시 선택해 주세요' : r && r.error === 'too_long' ? '입력한 내용이 너무 길어요' : r && r.error === 'bad_location' ? '위치 좌표가 올바르지 않아요' : '추억을 저장하지 못했어요');
       d.id = r.memory.id;
       if (d.author_label) localStorage.setItem(AUTHOR_KEY, d.author_label);
 
@@ -1276,7 +1127,9 @@
       d.busy = false;
       closeModal();
       await loadData();
-      S.mapPick = null; S.mapSel = d.id; S.mapFocus = S.memView === 'map' ? d.id : null;
+      S.mapFocusMem = d.id;
+      if (d.sido === OVERSEAS) { S.mapSido = OVERSEAS; S.mapSigungu = null; }
+      else if (d.sido && SIDO_SET.has(d.sido)) { S.mapSido = d.sido; S.mapSigungu = d.sigungu && sigunguNamesOf(d.sido).includes(d.sigungu) ? d.sigungu : null; }
       keepScrollRender();
       toast(wasNew ? '추억을 추가했어요' : '추억을 수정했어요');
     } catch (e) {
@@ -1297,8 +1150,7 @@
     if (mem) dropPhotoCache((mem.photos || []).map(p => p.id));
     closeDraftCleanup();
     S.modal = null; S.draft = null;
-    if (S.mapSel === id) S.mapSel = null;
-    S.mapPick = null;
+    if (S.mapFocusMem === id) S.mapFocusMem = null;
     await loadData();
     keepScrollRender();
     toast('추억을 삭제했어요');
@@ -1334,78 +1186,66 @@
         localStorage.removeItem(DATE_TOKEN_KEY);
         clearPhotoCache(); closeDraftCleanup();
         S.token = null; S.modal = null; S.tab = 'memories'; S.memQuery = ''; S.memMonth = 'all'; S.memTag = 'all';
-        S.memView = 'timeline'; S.mapSel = null; S.mapPick = null; S.mapFocus = null;
-        S.locPicker = { open: false, results: [], busy: false, msg: '', query: '', center: null, zoom: null };
-        destroyMainMap();
+        S.memView = 'timeline'; S.mapSido = null; S.mapSigungu = null; S.mapFocusMem = null;
         S.data = { accounts: [], transactions: [], memories: [] };
         render();
         break;
       }
-      case 'mem-add': openMemoryEdit(null); break;
+      case 'mem-add': {
+        if (S.tab === 'memories' && S.memView === 'map' && S.mapSido) {
+          openMemoryEdit(null, S.mapSido === OVERSEAS ? { sido: OVERSEAS } : { sido: S.mapSido, sigungu: S.mapSigungu || '' });
+        } else openMemoryEdit(null);
+        break;
+      }
       case 'mem-view': {
         const v = el.dataset.val === 'map' ? 'map' : 'timeline';
         if (S.memView === v) break;
-        S.memView = v; S.mapSel = null; S.mapPick = null; S.mapFocus = null;
+        S.memView = v;
+        if (v === 'map') ensureMapSelection();
         render();
         if (v === 'map') scrollToMap(); else window.scrollTo(0, 0);
         break;
       }
-      case 'map-sheet-open': {
-        const id = el.dataset.id;
-        if (!id) break;
-        closeDraftCleanup();
-        S.modal = { type: 'mem-view', id, photoIdx: 0 };
-        renderModal();
+      case 'map-sido-pick': {
+        const sido = el.dataset.sido;
+        if (!sido || !SIDO_SET.has(sido)) break;
+        if (S.mapSido !== sido) { S.mapSido = sido; S.mapSigungu = null; }
+        S.mapFocusMem = null;
+        keepScrollRender();
         break;
       }
-      case 'map-sheet-add': {
-        const m = S.data.memories.find(x => x.id === el.dataset.id);
-        if (!m || !hasCoords(m)) break;
-        openMemoryEdit(null, { lat: Number(m.lat), lng: Number(m.lng), location: m.location || '' });
+      case 'map-sigungu-pick': {
+        const sido = el.dataset.sido || S.mapSido;
+        const sg = el.dataset.sigungu || '';
+        if (!sido || !SIDO_SET.has(sido)) break;
+        S.mapSido = sido;
+        if (sg) S.mapSigungu = sg;
+        S.mapFocusMem = null;
+        keepScrollRender();
         break;
       }
-      case 'map-sheet-close': S.mapSel = null; S.mapPick = null; updatePickMarker(); showMapSheet(); break;
-      case 'map-pick-add': {
-        if (!S.mapPick) break;
-        openMemoryEdit(null, { lat: S.mapPick.lat, lng: S.mapPick.lng });
+      case 'map-overseas': {
+        S.mapSido = S.mapSido === OVERSEAS ? defaultMapSido() : OVERSEAS;
+        S.mapSigungu = null; S.mapFocusMem = null;
+        keepScrollRender();
         break;
       }
-      case 'map-pick-cancel': S.mapPick = null; updatePickMarker(); showMapSheet(); break;
+      case 'map-region-add': {
+        if (!S.mapSido || S.mapSido === OVERSEAS) break;
+        openMemoryEdit(null, { sido: S.mapSido, sigungu: S.mapSigungu || '' });
+        break;
+      }
+      case 'map-overseas-add': openMemoryEdit(null, { sido: OVERSEAS }); break;
       case 'mem-show-map': {
         const id = el.dataset.id;
-        if (!id) break;
+        const m = S.data.memories.find(x => x.id === id);
+        if (!m || !regionLabel(m)) break;
         S.modal = null;
-        S.tab = 'memories'; S.memView = 'map'; S.mapSel = id; S.mapFocus = id; S.mapPick = null;
+        S.tab = 'memories'; S.memView = 'map';
+        S.mapSido = m.sido === OVERSEAS ? OVERSEAS : m.sido;
+        S.mapSigungu = m.sido === OVERSEAS ? null : (m.sigungu || null);
+        S.mapFocusMem = id;
         render(); scrollToMap();
-        break;
-      }
-      case 'loc-picker-toggle': {
-        if (!S.draft) break;
-        S.locPicker.open = !S.locPicker.open;
-        renderModal();
-        break;
-      }
-      case 'loc-search': await runLocSearch(); break;
-      case 'loc-pick': {
-        if (!S.draft) break;
-        const idx = Number(el.dataset.idx);
-        const r = S.locPicker.results[idx];
-        if (!r) break;
-        S.draft.lat = r.lat; S.draft.lng = r.lng;
-        S.draft.location = String(r.name || '').slice(0, 200);
-        S.locPicker.msg = `📍 ${r.label}`.slice(0, 200);
-        $$('#loc-results .d-loc-res').forEach((b, i) => b.classList.toggle('on', i === idx));
-        syncDraftLocationUI();
-        if (locMap) { locMap.setView([r.lat, r.lng], 14); if (locMarker) locMarker.setLatLng([r.lat, r.lng]); else setLocMarker(r.lat, r.lng); }
-        break;
-      }
-      case 'loc-clear': {
-        if (!S.draft) break;
-        S.draft.lat = null; S.draft.lng = null;
-        S.locPicker.msg = '위치를 지웠어요. 지도를 눌러 다시 지정할 수 있어요.';
-        if (locMap && locMarker) { locMap.removeLayer(locMarker); locMarker = null; }
-        $$('#loc-results .d-loc-res').forEach(b => b.classList.remove('on'));
-        syncDraftLocationUI();
         break;
       }
       case 'mem-open': {
@@ -1524,6 +1364,27 @@
         if (el.checked) S.draft.linkedTxIds.add(el.value); else S.draft.linkedTxIds.delete(el.value);
         updateDraftTxSummary();
       }
+      else if (k === 'map-sido') {
+        const v = el.value;
+        if (SIDO_SET.has(v) && S.mapSido !== v) { S.mapSido = v; S.mapSigungu = null; S.mapFocusMem = null; keepScrollRender(); }
+      }
+      else if (k === 'map-sigungu') {
+        S.mapSigungu = el.value || null; S.mapFocusMem = null; keepScrollRender();
+      }
+      else if (k === 'draft-sido') {
+        if (!S.draft) return;
+        const v = el.value;
+        S.draft.sido = v || '';
+        if (!v || v === OVERSEAS) S.draft.sigungu = '';
+        else if (S.draft.sigungu && !sigunguNamesOf(v).includes(S.draft.sigungu)) S.draft.sigungu = '';
+        const bg = document.querySelector('.modal-backdrop'); const st = bg ? bg.scrollTop : 0;
+        renderModal();
+        const bg2 = document.querySelector('.modal-backdrop'); if (bg2) bg2.scrollTop = st;
+      }
+      else if (k === 'draft-sigungu') {
+        if (!S.draft) return;
+        S.draft.sigungu = el.value || '';
+      }
     } catch (e) { handleErr(e); }
   });
 
@@ -1533,20 +1394,17 @@
     const k = el.dataset.input;
     if (k === 'mem-search') {
       S.memQuery = el.value;
-      if (S.memView === 'map') { refreshMainPins(false); return; }
       const box = $('#mem-timeline');
       if (box) { box.innerHTML = timelineHTML(filteredMemories()); hydratePhotos(box); }
       return;
     }
-    if (k === 'loc-search') { S.locPicker.query = el.value; return; }
-    if (S.draft && ['title', 'start_date', 'end_date', 'location', 'tag', 'memo'].includes(k)) {
+    if (S.draft && ['title', 'start_date', 'end_date', 'sido', 'sigungu', 'location', 'tag', 'memo'].includes(k)) {
       S.draft[k] = el.value;
     }
   });
 
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape' && S.modal) { closeModal(); return; }
-    if (ev.key === 'Enter' && ev.target && ev.target.id === 'loc-search') { ev.preventDefault(); runLocSearch().catch(handleErr); return; }
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.matches && ev.target.matches('[data-act][role="button"]')) {
       ev.preventDefault(); ev.target.click(); return;
     }
