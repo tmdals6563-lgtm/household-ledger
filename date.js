@@ -844,6 +844,7 @@
         if (!rr || !rr.ok) throw new Error('지출 연결을 해제하지 못했어요');
       }
 
+      d.busy = false;
       closeModal();
       await loadData();
       keepScrollRender();
@@ -908,7 +909,7 @@
       case 'mem-add': openMemoryEdit(null); break;
       case 'mem-open': {
         const id = el.dataset.id;
-        S.draft = null;
+        closeDraftCleanup();
         S.modal = { type: 'mem-view', id, photoIdx: 0 };
         renderModal();
         break;
