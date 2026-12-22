@@ -1,4 +1,4 @@
-/* 우리의 데이트통장 · 추억 — 전용 페이지 (vanilla JS, Supabase RPC 전용)
+/* 우리, 기록 — 데이트통장·추억 전용 페이지 (vanilla JS, Supabase RPC 전용)
  *  - date 스코프 PIN 로그인(ledger_date_login)만 사용
  *  - 개인 가계부(자산·대출·설정·개인 거래) 메뉴/기능 없음
  *  - 추억 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 데이트통장 내역(공유 계좌·카드) + 지출 연결
@@ -246,7 +246,7 @@
     const locked = S.status && S.status.ok && S.status.date_pin_set === false;
     return `<div class="auth-wrap"><div class="auth-card">
       <div class="auth-logo">💑</div>
-      <h1>우리의 데이트통장</h1>
+      <h1>우리, 기록</h1>
       <p class="auth-sub">${locked ? '아직 공유 PIN이 설정되지 않았어요.' : '공유 PIN을 입력해 주세요'}</p>
       ${locked ? '' : `<form id="date-login-form" novalidate>
         <input id="date-pin" class="pin-input" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" placeholder="••••" aria-label="데이트통장 공유 PIN" ${S.loginBusy ? 'disabled' : ''}>
@@ -263,7 +263,7 @@
     return `<div class="d-wrap">
       <header class="d-top">
         <div class="d-top-in">
-          <div class="d-brand"><span class="logo">💑</span><span>우리의 데이트통장</span></div>
+          <div class="d-brand"><span class="logo">💑</span><span>우리, 기록</span></div>
           <nav class="d-tabs" aria-label="페이지 메뉴">
             <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="tab-memories">💝 추억 <span class="cnt">${memCount}</span></button>
             <button class="${S.tab === 'ledger' ? 'on' : ''}" data-act="tab" data-tab="ledger" id="tab-ledger">💳 데이트통장 내역</button>
