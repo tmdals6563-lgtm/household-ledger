@@ -562,6 +562,69 @@
     if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'start' }); } catch (e) { el.scrollIntoView(); } }
   }
 
+  /* ── 지도 2단계 흐름 부드러운 자동 스크롤 ─────────────────────────
+     상단 고정 헤더(.d-top)와 모바일 하단 바(.d-bottom) 높이를 빼고 "실제로 보이는 영역"을 계산해
+     이미 보이면 가만히 두고(과한 움직임 방지), 가려졌을 때만 최소한으로 부드럽게 스크롤한다. */
+  function mapViewportMetrics() {
+    const topBar = $('.d-top');
+    const bottomBar = $('.d-bottom');
+    const tb = topBar ? topBar.getBoundingClientRect() : null;
+    const bb = bottomBar ? bottomBar.getBoundingClientRect() : null;
+    const topH = tb && tb.height > 0 ? Math.max(0, tb.bottom) : 0;
+    const bottomH = bb && bb.height > 0 ? Math.max(0, window.innerHeight - bb.top) : 0;
+    return { top: topH, bottom: bottomH, vh: window.innerHeight };
+  }
+  function smoothScrollToY(y) {
+    const target = Math.max(0, Math.round(y));
+    if (Math.abs(target - window.scrollY) < 2) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduce && 'scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: target, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, target);
+    }
+  }
+  /* 요소 상단을 고정 헤더 바로 아래(여유 gap)에 오도록 부드럽게 스크롤 */
+  function scrollElTop(el, gap) {
+    if (!el) return;
+    const m = mapViewportMetrics();
+    smoothScrollToY(window.scrollY + el.getBoundingClientRect().top - m.top - (gap == null ? 10 : gap));
+  }
+  /* 요소가 보이는 영역 안에 이미 다 들어와 있으면 가만히 두고, 가려진 만큼만 최소로 부드럽게 보여 줌 */
+  function revealElIfClipped(el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    const gapTop = opts.gapTop == null ? 10 : opts.gapTop;
+    const gapBottom = opts.gapBottom == null ? 12 : opts.gapBottom;
+    const m = mapViewportMetrics();
+    const viewTop = m.top + gapTop;
+    const viewBottom = m.vh - m.bottom - gapBottom;
+    const r = el.getBoundingClientRect();
+    if (!r.height || !r.width) return;
+    if (r.top >= viewTop && r.bottom <= viewBottom) return; // 이미 잘 보임 → 이동 없음
+    if (r.height >= viewBottom - viewTop) { smoothScrollToY(window.scrollY + r.top - viewTop); return; } // 요소가 화면보다 큼 → 위쪽 맞춤
+    if (r.top < viewTop) smoothScrollToY(window.scrollY + r.top - viewTop);     // 위로 가려짐
+    else smoothScrollToY(window.scrollY + r.bottom - viewBottom);               // 아래로 가려짐
+  }
+  /* Step 1 시·도 선택 후: 선택 요약 + 「다음」 버튼 바(#map-step1-bar)가 화면에 보이게 */
+  function revealStep1Bar() { revealElIfClipped($('#map-step1-bar'), { gapTop: 10, gapBottom: 14 }); }
+  /* Step 2 시·군·구 선택 후: 지역 패널이 화면 아래로 가려져 있을 때만 머리 + 목록 일부가 살짝 보이게 최소 스크롤(지도를 과하게 밀지 않음) */
+  function peekRegionPanel() {
+    const panel = $('#map-region-panel');
+    if (!panel) return;
+    const head = panel.querySelector('.d-regionpanel-head') || panel;
+    const m = mapViewportMetrics();
+    const viewTop = m.top + 12;
+    const viewBottom = m.vh - m.bottom - 12;
+    const r = head.getBoundingClientRect();
+    if (!r.height || !r.width) return;
+    if (r.bottom <= viewBottom) return; // 머리가 이미 다 보임
+    if (r.top < viewTop) return;        // 이미 위로 지나갔으면 건드리지 않음
+    const peek = 72;                    // 머리 아래 목록 첫 줄이 살짝 보일 만큼만
+    const delta = r.bottom - (viewBottom - peek);
+    if (delta > 0) smoothScrollToY(window.scrollY + delta);
+  }
+
   function scheduleDetailLabels() {
     const run = () => { try { layoutDetailLabels(); } catch (e) { } };
     if (window.requestAnimationFrame) requestAnimationFrame(run); else setTimeout(run, 16);
@@ -1263,18 +1326,19 @@
         S.mapSidoPrev = sido;
         S.mapStep = 1; S.mapFocusMem = null;
         keepScrollRender();
+        revealStep1Bar();
         break;
       }
       case 'map-next': {
         const sido = S.mapSido;
         if (!sido || sido === OVERSEAS || !SIDO_SET.has(sido)) break;
         S.mapStep = 2; S.mapSigungu = null; S.mapFocusMem = null; S.mapSidoPrev = sido;
-        render(); scrollToMap();
+        render(); scrollElTop($('#map-step-2'), 10);
         break;
       }
       case 'map-back': {
         S.mapStep = 1; S.mapSigungu = null; S.mapFocusMem = null;
-        render(); scrollToMap();
+        render(); scrollElTop($('#map-step-1'), 10);
         break;
       }
       case 'map-sigungu-pick': {
@@ -1285,6 +1349,7 @@
         if (sg) S.mapSigungu = sg;
         S.mapFocusMem = null;
         keepScrollRender();
+        peekRegionPanel();
         break;
       }
       case 'map-overseas': {
@@ -1446,9 +1511,11 @@
         if (v !== S.mapSido) { S.mapSido = v; S.mapSigungu = null; }
         if (v) S.mapSidoPrev = v;
         S.mapStep = 1; S.mapFocusMem = null; keepScrollRender();
+        if (v) revealStep1Bar();
       }
       else if (k === 'map-sigungu') {
         S.mapSigungu = el.value || null; S.mapFocusMem = null; keepScrollRender();
+        peekRegionPanel();
       }
       else if (k === 'draft-sido') {
         if (!S.draft) return;
