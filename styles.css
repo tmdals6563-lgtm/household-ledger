@@ -232,11 +232,14 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 .modal-foot .spacer{flex:1}
 
 /* ── import ───────────────────────────── */
-.dropzone{border:2px dashed #c7d4e6;border-radius:18px;background:var(--blue-bg);padding:34px 18px;text-align:center;cursor:pointer;transition:border .15s}
-.dropzone:hover{border-color:var(--blue)}
-.dropzone .big{font-size:34px;display:block;margin-bottom:8px}
-.dropzone b{font-size:15px}
-.dropzone small{display:block;color:var(--sub);margin-top:6px;font-size:12.5px}
+/* 파일 선택 드롭존 — <label> 이라서 display 를 반드시 블록/플렉스로 지정해야
+   안쪽 block 자식(아이콘·제목·부제목)이 찌그러지지 않고 가로 100%로 중앙 정렬된다 */
+.dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:2px dashed #c7d4e6;border-radius:18px;background:var(--blue-bg);padding:32px 20px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;line-height:1.45}
+.dropzone:hover,.dropzone:focus-within{border-color:var(--blue);background:#eef5ff}
+.dropzone>*{max-width:100%;min-width:0}
+.dropzone .big{display:block;font-size:34px;line-height:1.1;margin-bottom:8px}
+.dropzone b{display:block;font-size:15px;font-weight:800;color:var(--text);word-break:keep-all;overflow-wrap:anywhere}
+.dropzone small{display:block;color:var(--sub);margin-top:6px;font-size:12.5px;line-height:1.55;word-break:keep-all;overflow-wrap:anywhere}
 .dropzone input{display:none}
 .map-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
 .map-grid label{display:block;font-size:11.5px;color:var(--muted);font-weight:700;margin-bottom:4px}
@@ -302,6 +305,10 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
   .modal-backdrop{padding:10px 8px}
   .modal{border-radius:20px}
   .modal-head,.modal-body{padding-left:16px;padding-right:16px}
+  .dropzone{padding:24px 14px;border-radius:16px}
+  .dropzone .big{font-size:30px;margin-bottom:6px}
+  .dropzone b{font-size:14px}
+  .dropzone small{font-size:12px}
   .cat-amt{min-width:72px;font-size:13px}
   .tx-amt{font-size:14px}
   .filters .select{flex:1;min-width:calc(50% - 4px)}

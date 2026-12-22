@@ -330,17 +330,19 @@
     const foot = m.tx_count > 0
       ? `<span>💳 연결된 지출 ${m.tx_count}건</span><b>${won(m.expense_total)}</b>`
       : `<span>💳 연결된 지출 없음</span><span></span>`;
-    return `<div class="d-card" role="button" tabindex="0" data-act="mem-open" data-id="${m.id}" aria-label="${esc(m.title)} 상세 보기">
-      <div class="d-cover">
+    // 가로형 컴팩트 카드: 왼쪽 정사각형 썸네일 + 오른쪽 텍스트 (사진 없으면 이모지 플레이스홀더)
+    return `<div class="d-card d-card-row" role="button" tabindex="0" data-act="mem-open" data-id="${m.id}" aria-label="${esc(m.title)} 상세 보기">
+      <div class="d-cover${first ? '' : ' is-empty'}">
         ${first ? `<img data-photo="${first}" data-thumb="1" alt="${esc(m.title)} 사진">` : `<span class="ph">${tagEmoji(m.tag)}</span>`}
         ${photos.length > 1 ? `<span class="cnt">📷 ${photos.length}</span>` : ''}
       </div>
       <div class="d-card-body">
-        ${chips ? `<div class="d-card-chips">${chips}</div>` : ''}
-        <div class="d-card-title">${esc(m.title)}</div>
+        <div class="d-card-top">
+          ${chips ? `<div class="d-card-chips">${chips}</div>` : ''}
+          <div class="d-card-title">${esc(m.title)}</div>
+        </div>
         <div class="d-card-meta">${esc(rangeLabel(m))}</div>
         ${regionLine(m) ? `<div class="d-card-loc">📍 ${esc(regionLine(m))}</div>` : ''}
-        ${m.memo ? `<div class="d-card-memo">${esc(m.memo)}</div>` : ''}
         <div class="d-card-foot">${foot}</div>
       </div>
     </div>`;
@@ -370,10 +372,10 @@
   const SIDO_SET = new Set(SIDO_NAMES);
   const OVERSEAS = '해외';
   /* 전국 지도 라벨 위치(지도 단위) — 작은 시·도는 지시선으로 연결해 겹치지 않게 배치 */
-  const SIDO_LABEL_POS = {
-    '11': [338, 148], '21': [640, 592], '22': [552, 452], '23': [215, 160], '24': [300, 585], '25': [330, 412], '26': [648, 512],
-    '29': [310, 342], '31': [400, 232], '32': [530, 120], '33': [455, 298], '34': [232, 326], '35': [350, 468],
-    '36': [305, 640], '37': [605, 330], '38': [478, 585], '39': [274, 862],
+  const SIDO_LABEL_POS = { // 2026 시·도 코드(전남광주통합특별시 포함 16개)
+    '11': [338, 148], '26': [640, 592], '27': [552, 452], '28': [190, 165], '12': [305, 640], '30': [330, 412], '31': [648, 512],
+    '36': [310, 342], '41': [400, 232], '51': [530, 120], '43': [455, 298], '44': [232, 326], '52': [350, 468],
+    '47': [605, 330], '48': [478, 585], '50': [274, 862],
   };
 
   function sidoDetail(name) { const s = SIDO_BY_NAME[name]; return s ? KOREA.detail[s.code] : null; }
@@ -510,7 +512,7 @@
   function mapStatsHTML(c) {
     const isOv = S.mapSido === OVERSEAS;
     return `<div class="d-mapstats" id="map-stats">
-        <div class="d-mapstat" id="map-stat-sido">다녀온 시·도 <b>${c.visitedSido}</b> / 17</div>
+        <div class="d-mapstat" id="map-stat-sido">다녀온 시·도 <b>${c.visitedSido}</b> / 16</div>
         <div class="d-mapstat" id="map-stat-sigungu">다녀온 시·군·구 <b>${c.visitedSigungu}</b>곳</div>
         <div class="d-mapstat" id="map-stat-overseas">해외 <b>${c.overseas}</b>곳</div>
         <button type="button" class="d-overseas-chip${isOv ? ' on' : ''}" data-act="map-overseas" id="map-overseas-chip" aria-pressed="${isOv}">✈️ 해외</button>
@@ -820,13 +822,23 @@
     const idx = Math.max(0, Math.min(S.modal.photoIdx || 0, photos.length - 1));
     const cur = photos[idx];
     const linked = linkedTxFor(m.id);
+    // 컴팩트 갤러리 — 상단 왼쪽 사진(클릭 시 라이트박스) + 오른쪽 제목·기간·장소·총 지출 요약
     const gallery = cur
       ? `<div class="d-gallery has-photo">
-          <img data-photo="${cur.id}" alt="${esc(m.title)} 사진 ${idx + 1}" id="gallery-main">
+          <img data-photo="${cur.id}" alt="${esc(m.title)} 사진 ${idx + 1}" id="gallery-main" data-act="photo-zoom" title="크게 보기">
           ${photos.length > 1 ? `<button class="nav prev" data-act="photo-prev" aria-label="이전 사진">‹</button><button class="nav next" data-act="photo-next" aria-label="다음 사진">›</button><span class="counter">${idx + 1} / ${photos.length}</span>` : ''}
-        </div>
-        ${photos.length > 1 ? `<div class="d-thumbs">${photos.map((p, i) => `<button class="d-thumb ${i === idx ? 'on' : ''}" data-act="photo-pick" data-idx="${i}" aria-label="사진 ${i + 1}"><img data-photo="${p.id}" data-thumb="1" alt=""></button>`).join('')}</div>` : ''}`
+        </div>`
       : `<div class="d-gallery"><span class="ph">${tagEmoji(m.tag)}</span></div>`;
+    const thumbs = photos.length > 1
+      ? `<div class="d-thumbs">${photos.map((p, i) => `<button class="d-thumb ${i === idx ? 'on' : ''}" data-act="photo-pick" data-idx="${i}" aria-label="사진 ${i + 1}"><img data-photo="${p.id}" data-thumb="1" alt=""></button>`).join('')}</div>`
+      : '';
+    const zoom = !!(S.modal.zoom && cur)
+      ? `<div class="d-lightbox" id="photo-lightbox" data-act="photo-zoom-close" role="dialog" aria-label="사진 크게 보기">
+          <button class="lb-close" data-act="photo-zoom-close" aria-label="크게 보기 닫기">✕</button>
+          <div class="lb-stage" data-act="noop"><img data-photo="${cur.id}" alt="${esc(m.title)} 사진 ${idx + 1} 크게 보기" id="lightbox-img"></div>
+          ${photos.length > 1 ? `<button class="lb-nav prev" data-act="photo-prev" aria-label="이전 사진">‹</button><button class="lb-nav next" data-act="photo-next" aria-label="다음 사진">›</button><span class="lb-counter">${idx + 1} / ${photos.length}</span>` : ''}
+        </div>`
+      : '';
 
     const chips = [
       m.tag ? `<span class="chip tag">${esc(m.tag)}</span>` : '',
@@ -840,12 +852,15 @@
     return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide" id="mem-view-modal" role="dialog" aria-label="${esc(m.title)}">
       <div class="modal-head"><h3 class="modal-title">${esc(m.title)}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
       <div class="modal-body">
-        ${gallery}
-        <div class="d-view-info">
-          <div class="d-view-title">${esc(m.title)}</div>
-          <div class="d-view-meta">${chips}<span>${esc(rangeLabel(m))}</span>${regionLine(m) ? `<span>📍 ${esc(regionLine(m))}</span>` : ''}${regionLabel(m) ? `<button type="button" class="d-view-mapbtn" data-act="mem-show-map" data-id="${m.id}" id="mem-show-map-btn">🗺️ 지도에서 보기</button>` : ''}</div>
-          ${m.memo ? `<div class="d-view-memo">${esc(m.memo)}</div>` : ''}
+        <div class="d-view-hero">
+          <div class="d-view-photo">${gallery}${thumbs}</div>
+          <div class="d-view-info">
+            <div class="d-view-title">${esc(m.title)}</div>
+            <div class="d-view-meta">${chips}<span>${esc(rangeLabel(m))}</span>${regionLine(m) ? `<span>📍 ${esc(regionLine(m))}</span>` : ''}${regionLabel(m) ? `<button type="button" class="d-view-mapbtn" data-act="mem-show-map" data-id="${m.id}" id="mem-show-map-btn">🗺️ 지도에서 보기</button>` : ''}</div>
+            <div class="d-view-summary"><span>💳 연결된 지출 ${linked.length ? linked.length + '건' : '없음'}</span><b>${won(m.expense_total)}</b></div>
+          </div>
         </div>
+        ${m.memo ? `<div class="d-view-memo">${esc(m.memo)}</div>` : ''}
         <div class="d-sub-sec">
           <div class="d-sub-head"><h4>연결된 지출</h4><span class="sum">${linked.length ? linked.length + '건 · ' : ''}<b>${won(m.expense_total)}</b></span></div>
           ${linkedHTML}
@@ -857,7 +872,7 @@
           <button class="btn btn-primary" data-act="mem-edit" data-id="${m.id}">수정</button>
         </div>
       </div>
-    </div></div>`;
+    </div></div>${zoom}`;
   }
 
   function editableTxList() {
@@ -1011,7 +1026,13 @@
     S.draft = d;
     S.modal = { type: 'mem-edit' };
     renderModal();
-    setTimeout(() => { const el = $('#mem-title'); if (el) el.focus(); }, 30);
+    // 모달이 열린 직후 제목으로 포커스 — 이미 다른 입력란을 누르고 입력 중이면 포커스를 빼앗지 않는다
+    setTimeout(() => {
+      const el = $('#mem-title'); if (!el || el.disabled) return;
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae.closest && ae.closest('#mem-edit-modal')) return;
+      el.focus();
+    }, 30);
   }
 
   function loadImageFile(file) {
@@ -1303,7 +1324,7 @@
       case 'mem-open': {
         const id = el.dataset.id;
         closeDraftCleanup();
-        S.modal = { type: 'mem-view', id, photoIdx: 0 };
+        S.modal = { type: 'mem-view', id, photoIdx: 0, zoom: false };
         renderModal();
         break;
       }
@@ -1316,6 +1337,9 @@
       case 'photo-prev': stepPhoto(-1); break;
       case 'photo-next': stepPhoto(1); break;
       case 'photo-pick': S.modal.photoIdx = Number(el.dataset.idx) || 0; renderModal(); break;
+      case 'photo-zoom': if (S.modal && S.modal.type === 'mem-view') { S.modal.zoom = true; renderModal(); } break;
+      case 'photo-zoom-close': if (S.modal && S.modal.type === 'mem-view' && S.modal.zoom) { S.modal.zoom = false; renderModal(); } break;
+      case 'noop': break;
       case 'pick-author': {
         if (!S.draft) break;
         S.draft.author_label = el.dataset.val;
@@ -1459,7 +1483,10 @@
   });
 
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape' && S.modal) { closeModal(); return; }
+    if (ev.key === 'Escape' && S.modal) {
+      if (S.modal.type === 'mem-view' && S.modal.zoom) { S.modal.zoom = false; renderModal(); return; }
+      closeModal(); return;
+    }
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.matches && ev.target.matches('[data-act][role="button"]')) {
       ev.preventDefault(); ev.target.click(); return;
     }

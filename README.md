@@ -14,9 +14,9 @@ PIN 잠금, 데이트통장 공유 페이지, MacroDroid 결제 알림 자동입
 | `index.html` | 개인 가계부 앱 셸 (단일 페이지, `?view=date` → `date.html` 리다이렉트) |
 | `app.js` | 대시보드·거래·자산·확인함·데이트통장(공유 설정)·명세서 가져오기·설정 |
 | `date.html` | **데이트통장 · 추억 전용 페이지** (개인 메뉴 없음) — 홈 화면 추가용 메타·manifest·아이콘 |
-| `date.js` | 추억 타임라인(작성·수정·삭제·사진 압축 업로드·지출 연결·합산·검색/월/태그 필터) + **대한민국 시·도 / 시·군·구 색칠 지도 2단계 흐름**(로컬 SVG 번들·외부 요청 0 — Step 1:전국 17개 시·도 크게 보고 클릭/드롭다운으로 선택 + 요약·「다음 · {시·도} 시·군·구 보기 →」 버튼, ✈️ 해외 칩 · Step 2: 선택한 시·도의 시·군·구 지도 크게 펼침 + `← 전국 시·도로 돌아가기`·시·군·구 드롭다운, 라벨 자동 배치·섬 inset, 도장깨기 요약, 시·군·구 클릭으로 지역 프리필, 상세 모달 「🗺️ 지도에서 보기」는 해당 시·도 Step 2/해외는 Step 1 해외 패널로 바로 이동) + 데이트통장 내역 |
-| `date.css` | 데이트 페이지 로즈 테마 스타일 (PC·모바일 반응형) + 색칠 지도·라벨·inset·지역 패널 스타일 |
-| `data/korea-map-data.js` | **시·도 17 / 시·군·구 250 행정구역 경계 로컬 번들**(약 430KB, `work_ledger/tools/build_korea_map.py` 로 생성). 원자료: southkorea/southkorea-maps · 통계청(KOSTAT) 2018 센서스 행정구역경계(공공누리 제1유형) — 강원·전북특별자치도, 세종특별자치시, 군위군(대구광역시), 인천 미추홀구 명칭 반영 |
+| `date.js` | 추억 타임라인(가로형 컴팩트 카드 — 왼쪽 정사각 썸네일+오른쪽 텍스트, 작성·수정·삭제·사진 압축 업로드·지출 연결·합산·검색/월/태그 필터) + **상세 모달**(왼쪽 컴팩트 사진+오른쪽 제목·기간·장소·총 지출 요약, 사진 클릭 라이트박스·이전/다음·썸네일 스트립) + **대한민국 시·도 / 시·군·구 색칠 지도 2단계 흐름**(로컬 SVG 번들·외부 요청 0 — Step 1:전국 **16개** 시·도 크게 보고 클릭/드롭다운으로 선택 + 요약·「다음 · {시·도} 시·군·구 보기 →」 버튼, ✈️ 해외 칩 · Step 2: 선택한 시·도의 시·군·구 지도 크게 펼침 + `← 전국 시·도로 돌아가기`·시·군·구 드롭다운, 라벨 자동 배치·섬 inset, 도장깨기 요약, 시·군·구 클릭으로 지역 프리필, 상세 모달 「🗺️ 지도에서 보기」는 해당 시·도 Step 2/해외는 Step 1 해외 패널로 바로 이동) + 데이트통장 내역 |
+| `date.css` | 데이트 페이지 로즈 테마 스타일 (PC·모바일 반응형) + 가로형 추억 카드·컴팩트 상세 모달·라이트박스 + 색칠 지도·라벨·inset·지역 패널 스타일 |
+| `data/korea-map-data.js` | **2026-07-01 행정구역 개편 기준 시·도 16 / 시·군·구 254 경계 로컬 번들**(약 440KB, `work_ledger/tools/build_korea_map.py` 로 생성). 원자료: vuski/admdongkor ver20261001 행정동 경계(통계청 SGIS 공공누리 제1유형 가공, CC BY 4.0) — 전남광주통합특별시(16 시·도), 인천광역시 2군·9구(제물포구·영종구·검단구·서해구·미추홀구 유지), 경기도 화성시 4개 일반구(만세구·효행구·병점구·동탄구), 강원·전북특별자치도, 세종특별자치시, 대구광역시 군위군 반영 |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
 | `date-favicon.svg` · `date-icon-*.png` · `date-manifest.webmanifest` | 데이트 페이지 파비콘·홈 화면 아이콘·PWA manifest |
@@ -29,5 +29,6 @@ PIN 잠금, 데이트통장 공유 페이지, MacroDroid 결제 알림 자동입
 - 데이트통장 페이지(`date.html`)는 전용 PIN(`ledger_date_login`) → `date` 스코프 토큰만 씁니다.
   `ledger_date_view` RPC 가 `is_date_shared = true` 인 계좌·카드의 잔액과 내역만 반환하며, 개인 지출·수입·자산·대출은 서버 수준에서 조회되지 않습니다. `date` 토큰으로 개인 전용 RPC(계좌·거래 목록·설정 등)를 호출하면 모두 `auth` 로 거부됩니다.
 - 추억(`ledger_date_memories`)·사진(`ledger_date_memory_photos`, 최대 너비 1200px JPEG + 480px 썸네일 bytea)·거래 연결(`ledger_transactions.memory_id`)도 RPC(`ledger_date_memory_*`, `ledger_date_photo_*`, `ledger_date_tx_link`)로만 접근합니다. `ledger_date_tx_link` 는 데이트통장에 공유된 거래만 연결할 수 있습니다.
-- 추억 위치는 행정구역(`sido`·`sigungu` text, 17개 시·도 표준명·시·군·구 목록 또는 `해외` 자유 입력)으로 기록하며, `ledger_date_view` 가 함께 반환하고 `ledger_date_memory_save` 가 `ledger_date_sigungu_ok` 로 검증합니다(잘못된 지역은 `bad_region`). 지도는 외부 타일·지오코딩 서버 없이 로컬 SVG 번들만으로 그립니다(외부 요청 0).
+- 추억 위치는 행정구역(`sido`·`sigungu` text, **2026-07-01 개편 기준 16개 시·도 표준명**·시·군·구 254개 목록 또는 `해외` 자유 입력)으로 기록하며, `ledger_date_view` 가 함께 반환하고 `ledger_date_memory_save` 가 `ledger_date_sigungu_ok` 로 검증합니다(잘못된 지역은 `bad_region`). 지도는 외부 타일·지오코딩 서버 없이 로컬 SVG 번들만으로 그립니다(외부 요청 0).
+- 행정구역 제약·검증 함수 마이그레이션: `work_ledger/supabase/date_region_map_2026.sql`(2026 개편 반영, `schema.sql`·`date_memories.sql`·`date_region_map.sql` 동기화).
 - `webhook_secret`, DB 비밀번호, 초기 PIN 등은 저장소가 아닌 로컬 `work_ledger/supabase/CREDENTIALS.md` 에만 있습니다.
