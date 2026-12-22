@@ -1,7 +1,7 @@
 # 가계부 (household-ledger)
 
 토스 스타일 개인 가계부 — GitHub Pages 정적 웹앱 + Supabase 백엔드.
-PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CSV) 가져오기, 데이트통장 분류·공유 PIN 설정을 지원합니다.
+PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CSV) 가져오기, 데이트통장 분류를 지원합니다.
 
 - 개인 가계부: https://tmdals6563-lgtm.github.io/household-ledger/
 - 둘만의 기록·전국 지도 앱은 별도 저장소 [our-log](https://github.com/tmdals6563-lgtm/our-log) (https://tmdals6563-lgtm.github.io/our-log/)로 분리했습니다. 같은 Supabase 프로젝트·DB를 공유하며, 이 가계부에는 해당 앱의 링크·안내 문구가 없습니다.
@@ -11,7 +11,7 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | 파일 | 설명 |
 | --- | --- |
 | `index.html` | 개인 가계부 앱 셸 (단일 페이지) |
-| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인/공유 PIN 변경) |
+| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인 PIN 변경) |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |

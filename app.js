@@ -684,12 +684,6 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><h3 class="card-title">${S.me && S.me.date_pin_set ? '🔑 공유 PIN 변경' : '🔑 공유 PIN 설정'}</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
-        <p style="font-size:13px;color:var(--sub);margin-bottom:12px">별도 공유 앱 로그인 PIN을 변경해요</p>
-        <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '공유 PIN 변경' : '공유 PIN 설정'}</button>
-      </section>
-
-      <section class="card">
         <div class="card-head"><h3 class="card-title">🏷 카테고리 관리</h3></div>
         <div class="tag-list" style="margin-bottom:14px">
           ${S.cats.map(c => `<span class="tag" style="background:${hexToSoft(c.color)}"><span>${esc(c.icon || '')} ${esc(c.name)}</span><button data-act="del-cat" data-id="${c.id}" aria-label="${esc(c.name)} 삭제">✕</button></span>`).join('')}
@@ -730,7 +724,6 @@
     if (m.type === 'tx') html = txModalHTML(m);
     else if (m.type === 'acc') html = accModalHTML(m);
     else if (m.type === 'import') html = importModalHTML();
-    else if (m.type === 'date-pin') html = datePinModalHTML();
     root.innerHTML = html;
     document.body.style.overflow = 'hidden';
     if (m.type === 'tx') syncTxFields();
@@ -844,19 +837,6 @@
     const lbl = $('#acc-bal-label'); if (lbl) lbl.textContent = kind === 'card' ? '현재 사용금액' : kind === 'loan' ? '남은 원금' : '현재 잔액';
   }
 
-  function datePinModalHTML() {
-    return `<div class="modal-backdrop" data-act="modal-backdrop">
-      <div class="modal" style="max-width:420px">
-        <div class="modal-head"><h3 class="modal-title">공유 PIN ${S.me && S.me.date_pin_set ? '변경' : '설정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
-        <div class="modal-body">
-          <div class="field"><label>새 공유 PIN (4자 이상)</label><input class="input" id="d-pin" type="password" inputmode="numeric" maxlength="64" autocomplete="new-password"></div>
-          <div class="field"><label>새 PIN 확인</label><input class="input" id="d-pin2" type="password" inputmode="numeric" maxlength="64" autocomplete="new-password"></div>
-          <div class="modal-foot"><button class="btn" data-act="modal-close">취소</button><button class="btn btn-primary" data-act="save-date-pin">저장</button></div>
-        </div>
-      </div>
-    </div>`;
-  }
-
   /* ═══════════════ actions ═══════════════ */
   async function reloadMonth() {
     try { await loadMonth(); } catch (e) { handleErr(e); }
@@ -934,7 +914,7 @@
   }
 
   let acting = false;
-  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'save-date-pin', 'import-run', 'del-cat', 'unarchive-acc']);
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'unarchive-acc']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
@@ -1025,19 +1005,6 @@
       case 'import-run': acting = true; try { await runImport(); } finally { acting = false; } break;
       case 'import-done': S.modal = null; S.importState = null; S.tab = 'tx'; render(); break;
       case 'copy': await copyText(el.dataset.val || ''); break;
-      case 'set-date-pin': openModal({ type: 'date-pin' }); break;
-      case 'save-date-pin': {
-        const p1 = $('#d-pin').value.trim(), p2 = $('#d-pin2').value.trim();
-        if (p1.length < 4) { toast('PIN은 4자 이상이어야 해요', true); break; }
-        if (p1 !== p2) { toast('PIN이 서로 달라요', true); break; }
-        acting = true;
-        try {
-          const r = await rpc('ledger_set_date_pin', { p_token: S.token, p_new: p1 });
-          if (!r.ok) throw new Error(r.error || '저장 실패');
-          closeModal(); toast('공유 PIN을 저장했어요'); await loadAll(); render();
-        } finally { acting = false; }
-        break;
-      }
       case 'save-owner-pin': {
         const cur = $('#pin-cur').value, np = $('#pin-new').value.trim(), np2 = $('#pin-new2').value.trim();
         if (np.length < 4) { toast('새 PIN은 4자 이상이어야 해요', true); break; }
