@@ -36,6 +36,11 @@
     if (h.length !== 6) return '';
     return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},0.13)`;
   }
+  function lockedMsg(until) {
+    const ms = Date.parse(until) - Date.now();
+    const mins = Math.max(1, Math.ceil((isFinite(ms) ? ms : 0) / 60000));
+    return `5회 연속 틀려서 약 ${mins}분 뒤 다시 시도할 수 있어요`;
+  }
 
   class AuthError extends Error { }
 
@@ -264,7 +269,8 @@
           }
           S.loginBusy = false; render(); return;
         }
-        S.loginErr = (r.error === 'wrong_pin' || r.error === 'auth') ? 'PIN이 맞지 않아요' : r.error === 'not_initialized' ? '아직 초기 설정이 필요해요' : '열 수 없어요';
+        S.loginErr = r.error === 'locked' ? lockedMsg(r.locked_until)
+          : (r.error === 'wrong_pin' || r.error === 'auth') ? 'PIN이 맞지 않아요' : r.error === 'not_initialized' ? '아직 초기 설정이 필요해요' : '열 수 없어요';
       } catch (e) { S.loginErr = e.message; }
       S.loginBusy = false; render();
     });
@@ -302,7 +308,7 @@
     if (t.is_date_shared) badges.push('<span class="mini-badge date">💙 데이트</span>');
     if (t.installment_months > 1 && t.type === 'expense') badges.push(`<span class="mini-badge inst">${t.installment_months}개월</span>`);
     return `<button class="tx-row ${t.canceled ? 'canceled' : ''}" data-act="edit-tx" data-id="${t.id}">
-      <span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${icon}</span>
+      <span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
       <span class="tx-main">
         <span class="tx-name">${esc(name)} ${badges.join(' ')}</span>
         <span class="tx-sub">${esc(subParts.filter(Boolean).join(' · '))}</span>
@@ -424,7 +430,7 @@
           <div class="card-head"><h3 class="card-title">카테고리별 지출</h3><span class="card-more num">${won(st.expense)}</span></div>
           ${st.byCategory.length ? `<div class="cat-list">${st.byCategory.map(c => `
             <div class="cat-row">
-              <span class="cat-ico" style="background:${hexToSoft(c.color)}">${c.icon}</span>
+              <span class="cat-ico" style="background:${hexToSoft(c.color)}">${esc(c.icon)}</span>
               <div class="cat-mid">
                 <div class="cat-top"><span class="name">${esc(c.name)}</span><span class="pct">${c.pct}%</span></div>
                 <div class="cat-bar"><span style="width:${Math.max(2, c.pct)}%;background:${esc(c.color)}"></span></div>
@@ -686,7 +692,7 @@
       <section class="card">
         <div class="card-head"><h3 class="card-title">🏷 카테고리 관리</h3></div>
         <div class="tag-list" style="margin-bottom:14px">
-          ${S.cats.map(c => `<span class="tag" style="background:${hexToSoft(c.color)}"><span>${c.icon || ''} ${esc(c.name)}</span><button data-act="del-cat" data-id="${c.id}" aria-label="${esc(c.name)} 삭제">✕</button></span>`).join('')}
+          ${S.cats.map(c => `<span class="tag" style="background:${hexToSoft(c.color)}"><span>${esc(c.icon || '')} ${esc(c.name)}</span><button data-act="del-cat" data-id="${c.id}" aria-label="${esc(c.name)} 삭제">✕</button></span>`).join('')}
         </div>
         <div class="field-row">
           <div class="field"><label>새 카테고리 이름</label><input class="input" id="cat-name" placeholder="예: 구독"></div>
