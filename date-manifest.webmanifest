@@ -1,7 +1,7 @@
 {
   "name": "우리, 기록",
   "short_name": "우리, 기록",
-  "description": "둘만의 데이트통장 내역과 함께한 순간 기록",
+  "description": "우리, 기록 — 둘만의 순간 & 전국 지도",
   "start_url": "./date.html",
   "scope": "./",
   "display": "standalone",

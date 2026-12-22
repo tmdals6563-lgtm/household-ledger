@@ -246,7 +246,7 @@
         <div class="auth-err">${esc(S.loginErr || '')}</div>
         <button class="btn btn-primary btn-block" type="submit" ${S.loginBusy ? 'disabled' : ''}>${S.loginBusy ? '확인 중…' : '열기'}</button>
       </form>
-      <div class="auth-links">${S.status && S.status.ok ? '가족·지인과 함께 보는 데이트통장은 공유 링크(date.html)로 열려요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
+      <div class="auth-links">${S.status && S.status.ok ? '둘만의 기록·전국 지도는 「우리, 기록」(date.html)에서 볼 수 있어요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
     </div></div>`;
     const form = $('#login-form');
     form.addEventListener('submit', async ev => {
@@ -632,21 +632,21 @@
     const link = location.origin + location.pathname.replace(/index\.html$/, '') + 'date.html';
     return `
     <div class="page-head">
-      <div><div class="page-title">데이트통장</div><div class="page-sub">지정한 계좌·카드의 잔액과 내역만 상대방과 공유돼요</div></div>
+      <div><div class="page-title">데이트통장</div><div class="page-sub">데이트통장으로 분류한 계좌·카드와 「우리, 기록」 PIN을 관리해요</div></div>
     </div>
     <div class="card">
-      <div class="card-head"><h3 class="card-title">공유 링크</h3><span class="mini-badge date">PIN 보호</span></div>
+      <div class="card-head"><h3 class="card-title">우리, 기록 페이지</h3><span class="mini-badge date">PIN 보호</span></div>
       <div class="link-box">
         <code id="share-link">${esc(link)}</code>
         <button class="btn btn-sm btn-primary" data-act="copy" data-val="${esc(link)}">복사</button>
         <a class="btn btn-sm" href="${esc(link)}" target="_blank" rel="noopener">미리보기</a>
       </div>
-      <p style="font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.6">상대방은 링크를 열고 <b>데이트통장 PIN</b>을 입력하면 공유된 계좌·카드만 볼 수 있어요. 개인 지출·수입·자산·대출은 전혀 조회되지 않아요.</p>
-      <div class="kv" style="margin-top:8px;border-top:1px solid var(--line);padding-top:12px"><span>공유 중인 계좌·카드</span><b>${shared.length}개</b></div>
+      <p style="font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.6">상대방은 위 주소를 열고 <b>공유 PIN</b>을 입력하면 둘만의 기록과 전국 지도를 함께 볼 수 있어요. 이 가계부의 계좌·카드 내역은 보이지 않아요.</p>
+      <div class="kv" style="margin-top:8px;border-top:1px solid var(--line);padding-top:12px"><span>데이트통장 분류 계좌·카드</span><b>${shared.length}개</b></div>
     </div>
     <div class="card">
       <div class="card-head"><h3 class="card-title">데이트통장 PIN</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
-      <p style="font-size:13px;color:var(--sub);margin-bottom:12px">${S.me && S.me.date_pin_set ? '상대방이 공유 링크를 열 때 이 PIN을 입력해요. 개인 PIN과 다른 번호로 정하세요.' : '공유 링크를 쓰려면 데이트통장 전용 PIN을 설정해 주세요.'}</p>
+      <p style="font-size:13px;color:var(--sub);margin-bottom:12px">${S.me && S.me.date_pin_set ? '상대방이 「우리, 기록」 페이지를 열 때 이 PIN을 입력해요. 개인 PIN과 다른 번호로 정하세요.' : '「우리, 기록」 페이지를 쓰려면 전용 PIN을 설정해 주세요.'}</p>
       <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '데이트통장 PIN 변경' : '데이트통장 PIN 설정'}</button>
     </div>
     <div class="asset-group">

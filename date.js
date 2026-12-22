@@ -1,7 +1,7 @@
-/* 우리, 기록 — 데이트통장·기록 전용 페이지 (vanilla JS, Supabase RPC 전용)
+/* 우리, 기록 — 둘만의 순간 기록 · 전국 색칠 지도 전용 페이지 (vanilla JS, Supabase RPC 전용)
  *  - date 스코프 PIN 로그인(ledger_date_login)만 사용
- *  - 개인 가계부(자산·대출·설정·개인 거래) 메뉴/기능 없음
- *  - 기록 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 데이트통장 내역(공유 계좌·카드) + 지출 연결
+ *  - 순수 기록·지도 앱 (가계부·계좌·거래 기능 없음)
+ *  - 기록 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 해외 모아보기
  */
 (function () {
   'use strict';
@@ -16,39 +16,15 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const num = v => Number(v) || 0;
-  const sum = arr => arr.reduce((a, b) => a + num(b), 0);
-  const fmt = n => Math.round(num(n)).toLocaleString('ko-KR');
-  const won = n => fmt(n) + '원';
+  const sum = arr => arr.reduce((a, b) => a + (Number(b) || 0), 0);
 
   function kstDate(iso) { return new Date(new Date(iso ?? Date.now()).getTime() + 9 * 3600 * 1000); }
   function todayKST() { return kstDate().toISOString().slice(0, 10); }
-  function nowMonthKST() { return kstDate().toISOString().slice(0, 7); }
   function dateKey(iso) { return kstDate(iso).toISOString().slice(0, 10); }
   function monthLabel(m) { const [y, mo] = String(m).split('-').map(Number); return `${y}년 ${mo}월`; }
   function dowKR(ds) { return ['일', '월', '화', '수', '목', '금', '토'][new Date(ds + 'T12:00:00+09:00').getUTCDay()]; }
-  function niceDate(ds) { const p = ds.split('-'); return `${Number(p[1])}월 ${Number(p[2])}일 (${dowKR(ds)})`; }
   function fullDateLabel(ds) { const p = ds.split('-'); return `${Number(p[0])}년 ${Number(p[1])}월 ${Number(p[2])}일 (${dowKR(ds)})`; }
   function shortDate(ds) { const p = ds.split('-'); return `${Number(p[1])}월 ${Number(p[2])}일 (${dowKR(ds)})`; }
-  function hexToSoft(hex) {
-    const h = String(hex || '').replace('#', '');
-    if (h.length !== 6) return '';
-    return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},0.13)`;
-  }
-  function sizeLabel(bytes) {
-    const b = num(bytes);
-    if (!b) return '';
-    if (b < 1024) return b + 'B';
-    if (b < 1024 * 1024) return Math.round(b / 1024) + 'KB';
-    return (Math.round(b / 1024 / 1024 * 10) / 10) + 'MB';
-  }
-
-  const KIND_LABEL = { bank: '은행', card: '카드', cash: '현금', loan: '대출' };
-  function kindLabel(k) {
-    return k === 'transfer_in' ? '충전·입금' : k === 'transfer_out' ? '이체 출금' : k === 'transfer' ? '이체'
-      : k === 'income' ? '입금' : k === 'expense' ? '지출' : k || '';
-  }
-  function isSpendKind(k) { return k === 'expense' || k === 'transfer_out'; }
 
   class AuthError extends Error { }
 
@@ -153,16 +129,14 @@
   /* ═══════════════ state ═══════════════ */
   const S = {
     ready: false, status: null, token: null,
-    data: { accounts: [], transactions: [], memories: [] },
-    tab: 'memories',
+    data: { memories: [] },
     memMonth: 'all', memTag: 'all', memQuery: '',
-    memView: 'timeline',          // 기록 탭 보기: 'timeline' | 'map'
+    memView: 'timeline',          // 보기 방식: 'timeline' | 'map'
     mapStep: 1,                   // 색칠 지도 단계: 1 = 전국 시·도 선택, 2 = 선택한 시·도의 시·군·구
     mapSido: null,                // Step 1에서 고른 시·도 이름(또는 '해외' 패널이 열린 상태)
     mapSidoPrev: null,            // 해외 패널을 닫거나 Step 2에서 돌아올 때 되돌아갈 국내 시·도
     mapSigungu: null,             // Step 2에서 선택한 시·군·구 이름
     mapFocusMem: null,            // 저장·상세에서 지도로 이동할 때 강조할 기록 id
-    ledgerMonth: nowMonthKST(),
     loginErr: '', loginBusy: false,
     modal: null, draft: null,
   };
@@ -170,16 +144,10 @@
   function memoryDate(m) { return m.start_date || (m.created_at ? dateKey(m.created_at) : ''); }
   function memoryMonths() { return [...new Set(S.data.memories.map(m => (memoryDate(m) || '').slice(0, 7)).filter(Boolean))].sort().reverse(); }
   function memoryTags() { return [...new Set(S.data.memories.map(m => m.tag).filter(Boolean))]; }
-  function ledgerMonths() { return [...new Set(S.data.transactions.map(t => dateKey(t.occurred_at).slice(0, 7)))].sort().reverse(); }
-  function linkedTxFor(memoryId) {
-    return S.data.transactions.filter(t => t.memory_id === memoryId)
-      .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-  }
 
   function setData(v) {
-    S.data = { accounts: v.accounts || [], transactions: v.transactions || [], memories: v.memories || [] };
-    const lms = ledgerMonths();
-    if (!lms.includes(S.ledgerMonth)) S.ledgerMonth = lms.includes(nowMonthKST()) ? nowMonthKST() : (lms[0] || nowMonthKST());
+    // ledger_date_view 응답에 거래 목록이 포함되더라도 프론트에서는 기록(memories)만 사용한다.
+    S.data = { memories: v.memories || [] };
     const mms = memoryMonths();
     if (S.memMonth !== 'all' && !mms.includes(S.memMonth)) S.memMonth = 'all';
     const mts = memoryTags();
@@ -215,9 +183,9 @@
     if (!S.token) { app.innerHTML = loginHTML(); renderModal(); return; }
     app.innerHTML = shellHTML();
     const view = $('#view');
-    view.innerHTML = S.tab === 'memories' ? memoriesHTML() : ledgerHTML();
+    view.innerHTML = memoriesHTML();
     hydratePhotos(app);
-    if (S.tab === 'memories' && S.memView === 'map') scheduleDetailLabels();
+    if (S.memView === 'map') scheduleDetailLabels();
     renderModal();
   }
 
@@ -249,33 +217,24 @@
       <h1>우리, 기록</h1>
       <p class="auth-sub">${locked ? '아직 공유 PIN이 설정되지 않았어요.' : '공유 PIN을 입력해 주세요'}</p>
       ${locked ? '' : `<form id="date-login-form" novalidate>
-        <input id="date-pin" class="pin-input" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" placeholder="••••" aria-label="데이트통장 공유 PIN" ${S.loginBusy ? 'disabled' : ''}>
+        <input id="date-pin" class="pin-input" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" placeholder="••••" aria-label="공유 PIN" ${S.loginBusy ? 'disabled' : ''}>
         <div class="auth-err">${esc(S.loginErr || '')}</div>
         <button class="btn btn-primary btn-block" type="submit" ${S.loginBusy ? 'disabled' : ''}>${S.loginBusy ? '확인 중…' : '열기'}</button>
       </form>`}
-      <div class="auth-links">${S.status && S.status.ok ? '이 페이지에서는 공유된 데이트통장과 둘만의 기록만 볼 수 있어요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
+      <div class="auth-links">${S.status && S.status.ok ? '우리, 기록 — 둘만의 순간과 전국 지도를 함께 남겨요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
     </div></div>`;
   }
 
   /* ═══════════════ shell ═══════════════ */
   function shellHTML() {
-    const memCount = S.data.memories.length;
     return `<div class="d-wrap">
       <header class="d-top">
         <div class="d-top-in">
           <div class="d-brand"><span class="logo">💑</span><span>우리, 기록</span></div>
-          <nav class="d-tabs" aria-label="페이지 메뉴">
-            <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="tab-memories">💝 기록 <span class="cnt">${memCount}</span></button>
-            <button class="${S.tab === 'ledger' ? 'on' : ''}" data-act="tab" data-tab="ledger" id="tab-ledger">💳 데이트통장 내역</button>
-          </nav>
           <button class="btn btn-sm btn-ghost" data-act="logout" id="logout-btn">나가기</button>
         </div>
       </header>
       <main class="d-main" id="view"></main>
-      <nav class="d-bottom" aria-label="페이지 메뉴">
-        <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="btab-memories"><span class="ico">💝</span><span>기록</span></button>
-        <button class="${S.tab === 'ledger' ? 'on' : ''}" data-act="tab" data-tab="ledger" id="btab-ledger"><span class="ico">💳</span><span>데이트통장</span></button>
-      </nav>
     </div>`;
   }
 
@@ -327,9 +286,6 @@
       m.tag ? `<span class="chip tag">${esc(m.tag)}</span>` : '',
       m.author_label ? `<span class="chip author">✍️ ${esc(m.author_label)}</span>` : '',
     ].filter(Boolean).join('');
-    const foot = m.tx_count > 0
-      ? `<span>💳 연결된 지출 ${m.tx_count}건</span><b>${won(m.expense_total)}</b>`
-      : `<span>💳 연결된 지출 없음</span><span></span>`;
     // 가로형 컴팩트 카드: 왼쪽 정사각형 썸네일 + 오른쪽 텍스트 (사진 없으면 이모지 플레이스홀더)
     return `<div class="d-card d-card-row" role="button" tabindex="0" data-act="mem-open" data-id="${m.id}" aria-label="${esc(m.title)} 상세 보기">
       <div class="d-cover${first ? '' : ' is-empty'}">
@@ -343,7 +299,6 @@
         </div>
         <div class="d-card-meta">${esc(rangeLabel(m))}</div>
         ${regionLine(m) ? `<div class="d-card-loc">📍 ${esc(regionLine(m))}</div>` : ''}
-        <div class="d-card-foot">${foot}</div>
       </div>
     </div>`;
   }
@@ -359,8 +314,7 @@
       groups.get(ym).push(m);
     }
     return [...groups.entries()].map(([ym, arr]) => {
-      const amt = sum(arr.map(m => m.expense_total));
-      return `<div class="d-month"><span>${ym === 'unknown' ? '날짜 미정' : monthLabel(ym)}</span><small>${arr.length}개${amt ? ' · 연결 지출 ' + won(amt) : ''}</small></div>` + arr.map(memoryCardHTML).join('');
+      return `<div class="d-month"><span>${ym === 'unknown' ? '날짜 미정' : monthLabel(ym)}</span><small>${arr.length}개</small></div>` + arr.map(memoryCardHTML).join('');
     }).join('');
   }
 
@@ -563,7 +517,7 @@
   }
 
   /* ── 지도 2단계 흐름 부드러운 자동 스크롤 ─────────────────────────
-     상단 고정 헤더(.d-top)와 모바일 하단 바(.d-bottom) 높이를 빼고 "실제로 보이는 영역"을 계산해
+     상단 고정 헤더(.d-top) 높이를 빼고 "실제로 보이는 영역"을 계산해
      이미 보이면 가만히 두고(과한 움직임 방지), 가려졌을 때만 최소한으로 부드럽게 스크롤한다. */
   function mapViewportMetrics() {
     const topBar = $('.d-top');
@@ -673,7 +627,7 @@
 
   let mapResizeTimer = null;
   window.addEventListener('resize', () => {
-    if (S.tab !== 'memories' || S.memView !== 'map') return;
+    if (S.memView !== 'map') return;
     clearTimeout(mapResizeTimer);
     mapResizeTimer = setTimeout(() => { try { layoutDetailLabels(); } catch (e) { } }, 120);
   });
@@ -681,7 +635,7 @@
   function memoriesHTML() {
     const memories = S.data.memories;
     const photoCount = sum(memories.map(m => (m.photos || []).length));
-    const linkedTotal = sum(memories.map(m => m.expense_total));
+    const mc = mapCounts();
     const tags = memoryTags();
     const months = memoryMonths();
     const list = filteredMemories();
@@ -730,107 +684,8 @@
     return `<section class="d-hero">
         <div class="hero-label">함께한 순간 기록</div>
         <div class="hero-value">${memories.length}개</div>
-        <div class="hero-sub">사진 ${photoCount}장 · 연결된 지출 ${won(linkedTotal)}</div>
+        <div class="hero-sub">사진 ${photoCount}장 · 다녀온 시·도 ${mc.visitedSido}곳${mc.overseas ? ` · 해외 ${mc.overseas}곳` : ''}</div>
       </section>${body}`;
-  }
-
-  /* ═══════════════ ledger tab ═══════════════ */
-  function ledgerTxRowHTML(t) {
-    const isOut = isSpendKind(t.kind);
-    const isIn = t.kind === 'income' || t.kind === 'transfer_in';
-    const sign = isOut ? '−' : isIn ? '+' : '';
-    const kindTxt = kindLabel(t.kind);
-    const ico = t.category_icon || (t.kind === 'transfer_in' ? '💌' : t.kind === 'transfer_out' ? '↗️' : t.kind === 'income' ? '💰' : t.kind === 'transfer' ? '🔁' : '❓');
-    const mem = t.memory_id ? S.data.memories.find(m => m.id === t.memory_id) : null;
-    let side = '';
-    if (!t.canceled) {
-      if (mem) {
-        side = `<span class="d-linked-wrap"><button class="d-linked-chip" data-act="mem-open" data-id="${mem.id}" title="연결된 기록 열기">💝 ${esc(mem.title)}</button><button class="d-unlink" data-act="tx-unlink" data-id="${t.id}" aria-label="연결 해제">해제</button></span>`;
-      } else {
-        side = `<button class="d-link-btn" data-act="tx-link-open" data-id="${t.id}">기록에 연결</button>`;
-      }
-    }
-    return `<div class="d-tx-row ${t.canceled ? 'canceled' : ''}" data-tx-row="${t.id}">
-      <span class="tx-ico" style="background:${hexToSoft(t.category_color || '#8b95a1')}">${ico}</span>
-      <div class="tx-main">
-        <div class="tx-name">${esc(t.merchant || '(' + kindTxt + ')')}${t.canceled ? ' <span class="mini-badge">취소</span>' : ''}</div>
-        <div class="tx-sub">${esc(t.category_name || kindTxt)}</div>
-      </div>
-      <div class="d-tx-side">
-        <span class="tx-amt ${isOut ? 'expense' : isIn ? 'income' : 'transfer'}">${sign}${won(t.amount)}</span>
-        ${side}
-      </div>
-    </div>`;
-  }
-
-  function ledgerHTML() {
-    const accounts = S.data.accounts, txs = S.data.transactions;
-    const bankBal = sum(accounts.filter(a => a.kind === 'bank' || a.kind === 'cash').map(a => a.balance));
-    const cardBal = sum(accounts.filter(a => a.kind === 'card').map(a => a.balance));
-    const months = ledgerMonths();
-    const m = S.ledgerMonth;
-    const mtx = txs.filter(t => dateKey(t.occurred_at).slice(0, 7) === m);
-    const active = mtx.filter(t => !t.canceled);
-    const spendTx = active.filter(t => isSpendKind(t.kind));
-    const mExpense = sum(spendTx.map(t => t.amount));
-    const mIncome = sum(active.filter(t => t.kind === 'income' || t.kind === 'transfer_in').map(t => t.amount));
-    const catD = new Map();
-    for (const t of spendTx) {
-      const k = t.category_name || kindLabel(t.kind);
-      const cur = catD.get(k) || { name: k, color: t.category_color || '#8b95a1', icon: t.category_icon || (t.kind === 'transfer_out' ? '↗️' : '❓'), amount: 0 };
-      cur.amount += num(t.amount); catD.set(k, cur);
-    }
-    const byCat = [...catD.values()].sort((a, b) => b.amount - a.amount);
-    const groups = {};
-    for (const t of mtx) { const ds = dateKey(t.occurred_at); (groups[ds] = groups[ds] || []).push(t); }
-    const days = Object.keys(groups).sort().reverse();
-
-    const accountsHTML = accounts.length ? `<div class="d-acc-list">${accounts.map(a => `<div class="acc-row" style="padding:12px 0">
-        <span class="acc-dot" style="background:${esc(a.color || '#ff5c7a')}"></span>
-        <div class="acc-main">
-          <div class="acc-name">${esc(a.name)} <span class="mini-badge">${KIND_LABEL[a.kind] || a.kind}</span></div>
-          ${a.kind === 'card' && num(a.credit_limit) > 0 ? `<div class="acc-sub">한도 ${won(a.credit_limit)}${a.payment_day ? ` · 결제일 ${a.payment_day}일` : ''}</div>` : (a.payment_day ? `<div class="acc-sub">결제일 ${a.payment_day}일</div>` : '')}
-        </div>
-        <div class="acc-amt num">${won(a.balance)}<small>${a.kind === 'card' ? '사용금액' : '잔액'}</small></div>
-      </div>`).join('')}</div>` : `<div class="empty"><span class="big">💳</span>아직 공유된 계좌·카드가 없어요</div>`;
-
-    const catHTML = byCat.length
-      ? `<div class="cat-list">${byCat.map(c => `<div class="cat-row">
-          <span class="cat-ico" style="background:${hexToSoft(c.color)}">${c.icon}</span>
-          <div class="cat-mid"><div class="cat-top"><span class="name">${esc(c.name)}</span><span class="pct">${mExpense ? Math.round(c.amount / mExpense * 1000) / 10 : 0}%</span></div><div class="cat-bar"><span style="width:${mExpense ? Math.max(2, Math.round(c.amount / mExpense * 100)) : 0}%;background:${esc(c.color)}"></span></div></div>
-          <span class="cat-amt num">${won(c.amount)}</span>
-        </div>`).join('')}</div>`
-      : `<div class="empty" style="padding:18px">이 달에는 함께 쓴 내역이 없어요</div>`;
-
-    const listHTML = days.length ? days.map(ds => {
-      const daySpend = sum(groups[ds].filter(t => !t.canceled && isSpendKind(t.kind)).map(t => t.amount));
-      return `<div class="tx-date-head" style="padding:12px 4px 6px"><span>${niceDate(ds)}</span>${daySpend ? `<span class="sum">−${won(daySpend)}</span>` : '<span class="sum"></span>'}</div>
-        <div class="card" style="padding:2px 16px;margin-bottom:10px">${groups[ds].map(ledgerTxRowHTML).join('')}</div>`;
-    }).join('') : `<div class="card"><div class="empty" style="padding:28px">이 달에는 함께 쓴 내역이 없어요</div></div>`;
-
-    return `<section class="d-hero">
-        <div class="hero-label">함께 쓰는 잔액</div>
-        <div class="hero-value num">${won(bankBal)}</div>
-        <div class="hero-sub">${monthLabel(m)} 함께 쓴 금액 ${won(mExpense)} · 들어온 금액 ${won(mIncome)}</div>
-        ${cardBal ? `<div class="hero-row"><div>공유 카드 사용금액<b>${won(cardBal)}</b></div></div>` : ''}
-      </section>
-      <section class="card" style="padding:16px 18px 6px">
-        <div class="card-head"><h3 class="card-title">공유 계좌·카드</h3><span class="card-more">${accounts.length}개</span></div>
-        ${accountsHTML}
-      </section>
-      <section class="card" style="margin-top:14px">
-        <div class="card-head">
-          <h3 class="card-title">${monthLabel(m)} 지출</h3>
-          ${months.length ? `<select class="select" style="height:36px;width:auto;border-radius:10px;font-size:13px" data-change="ledger-month" id="ledger-month-sel" aria-label="월 선택">${months.map(mm => `<option value="${mm}" ${mm === m ? 'selected' : ''}>${monthLabel(mm)}</option>`).join('')}</select>` : ''}
-        </div>
-        <div class="d-month-sum">
-          <div><span>함께 쓴 금액</span><b>${won(mExpense)}</b></div>
-          <div><span>들어온 금액</span><b class="in">${won(mIncome)}</b></div>
-        </div>
-        ${catHTML}
-      </section>
-      <div class="d-sec-head"><h2>사용 내역</h2><span class="sub">${monthLabel(m)} · ${mtx.length}건</span></div>
-      ${listHTML}`;
   }
 
   /* ═══════════════ modals ═══════════════ */
@@ -859,8 +714,6 @@
         if (m) html = memViewModalHTML(m);
       } else if (S.modal.type === 'mem-edit') {
         html = memEditModalHTML();
-      } else if (S.modal.type === 'tx-link') {
-        html = txLinkModalHTML();
       }
     }
     root.innerHTML = html;
@@ -868,24 +721,11 @@
     if (html) hydratePhotos(root);
   }
 
-  function txExpenseRowHTML(t) {
-    const isOut = isSpendKind(t.kind);
-    const kindTxt = kindLabel(t.kind);
-    const ds = dateKey(t.occurred_at);
-    return `<div class="d-exp-row ${t.canceled ? 'canceled' : ''}">
-      <span class="d-exp-date">${Number(ds.slice(5, 7))}/${Number(ds.slice(8, 10))}</span>
-      <span class="tx-ico" style="width:30px;height:30px;font-size:14px;border-radius:9px;flex:none;background:${hexToSoft(t.category_color || '#8b95a1')}">${t.category_icon || (isOut ? '💸' : '💰')}</span>
-      <div class="d-exp-main"><div class="d-exp-name">${esc(t.merchant || '(' + kindTxt + ')')}${t.canceled ? ' <span class="mini-badge">취소</span>' : ''}</div><div class="d-exp-cat">${esc(t.category_name || kindTxt)}</div></div>
-      <span class="d-exp-amt">${isOut ? '−' : ''}${won(t.amount)}</span>
-    </div>`;
-  }
-
   function memViewModalHTML(m) {
     const photos = m.photos || [];
     const idx = Math.max(0, Math.min(S.modal.photoIdx || 0, photos.length - 1));
     const cur = photos[idx];
-    const linked = linkedTxFor(m.id);
-    // 컴팩트 갤러리 — 상단 왼쪽 사진(클릭 시 라이트박스) + 오른쪽 제목·기간·장소·총 지출 요약
+    // 컴팩트 갤러리 — 상단 왼쪽 사진(클릭 시 라이트박스) + 오른쪽 제목·기간·장소
     const gallery = cur
       ? `<div class="d-gallery has-photo">
           <img data-photo="${cur.id}" alt="${esc(m.title)} 사진 ${idx + 1}" id="gallery-main" data-act="photo-zoom" title="크게 보기">
@@ -908,10 +748,6 @@
       m.author_label ? `<span class="chip author">✍️ ${esc(m.author_label)}</span>` : '',
     ].filter(Boolean).join('');
 
-    const linkedHTML = linked.length
-      ? linked.map(txExpenseRowHTML).join('') + `<div class="d-total-row"><span>총 지출</span><b>${won(m.expense_total)}</b></div>`
-      : `<div class="d-hint" style="margin-top:0">연결된 데이트통장 지출이 없어요. <b>수정</b>에서 지출 내역을 연결할 수 있어요.</div>`;
-
     return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide" id="mem-view-modal" role="dialog" aria-label="${esc(m.title)}">
       <div class="modal-head"><h3 class="modal-title">${esc(m.title)}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
       <div class="modal-body">
@@ -920,14 +756,9 @@
           <div class="d-view-info">
             <div class="d-view-title">${esc(m.title)}</div>
             <div class="d-view-meta">${chips}<span>${esc(rangeLabel(m))}</span>${regionLine(m) ? `<span>📍 ${esc(regionLine(m))}</span>` : ''}${regionLabel(m) ? `<button type="button" class="d-view-mapbtn" data-act="mem-show-map" data-id="${m.id}" id="mem-show-map-btn">🗺️ 지도에서 보기</button>` : ''}</div>
-            <div class="d-view-summary"><span>💳 연결된 지출 ${linked.length ? linked.length + '건' : '없음'}</span><b>${won(m.expense_total)}</b></div>
           </div>
         </div>
         ${m.memo ? `<div class="d-view-memo">${esc(m.memo)}</div>` : ''}
-        <div class="d-sub-sec">
-          <div class="d-sub-head"><h4>연결된 지출</h4><span class="sum">${linked.length ? linked.length + '건 · ' : ''}<b>${won(m.expense_total)}</b></span></div>
-          ${linkedHTML}
-        </div>
         <div class="modal-foot" style="margin-top:16px">
           <button class="btn btn-danger" data-act="mem-delete" data-id="${m.id}">삭제</button>
           <span class="spacer"></span>
@@ -938,32 +769,12 @@
     </div></div>${zoom}`;
   }
 
-  function editableTxList() {
-    // 데이트통장(공유 계좌·카드)에 잡힌 취소되지 않은 거래 — picker 용
-    return S.data.transactions.filter(t => !t.canceled)
-      .slice()
-      .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-  }
-
   function memEditModalHTML() {
     const d = S.draft;
     if (!d) return '';
     const isNew = !d.id;
-    const allTx = editableTxList();
-    const memTitleById = Object.fromEntries(S.data.memories.map(m => [m.id, m.title]));
     const visibleExisting = d.existingPhotos.filter(p => !d.removedPhotoIds.has(p.id));
     const photoCount = visibleExisting.length + d.newPhotos.length;
-    const selSpend = allTx.filter(t => d.linkedTxIds.has(t.id) && isSpendKind(t.kind));
-    const selSum = sum(selSpend.map(t => num(t.amount)));
-
-    const txListHTML = allTx.length ? `<div class="d-tx-pick" id="d-tx-pick">${allTx.map(t => {
-      const other = t.memory_id && t.memory_id !== d.id ? memTitleById[t.memory_id] : null;
-      const isOut = isSpendKind(t.kind);
-      const ds = dateKey(t.occurred_at);
-      return `<label class="d-tx-check"><input type="checkbox" data-change="mem-tx" value="${t.id}" ${d.linkedTxIds.has(t.id) ? 'checked' : ''} ${d.busy ? 'disabled' : ''}>
-        <span class="n"><b>${esc(t.merchant || '(' + kindLabel(t.kind) + ')')}</b><small>${Number(ds.slice(5, 7))}월 ${Number(ds.slice(8, 10))}일 · ${esc(t.category_name || kindLabel(t.kind))}${other ? ' · 다른 기록: ' + esc(other) : ''}</small></span>
-        <span class="a">${isOut ? '−' : ''}${won(t.amount)}</span></label>`;
-    }).join('')}</div>` : `<div class="d-hint">연결할 데이트통장 지출 내역이 없어요.</div>`;
 
     return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide" id="mem-edit-modal" role="dialog" aria-label="${isNew ? '새 기록' : '기록 수정'}">
       <div class="modal-head"><h3 class="modal-title">${isNew ? '새 기록' : '기록 수정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${d.busy ? 'disabled' : ''}>✕</button></div>
@@ -1019,12 +830,6 @@
           ${d.progress ? `<div class="d-progress">${esc(d.progress)}</div>` : ''}
         </div>
 
-        <div class="field">
-          <label>지출 내역 연결 <span id="tx-link-summary" style="font-weight:600;color:var(--muted)">(${d.linkedTxIds.size}건 선택 · ${won(selSum)})</span></label>
-          ${txListHTML}
-          <div class="d-hint">연결한 지출(지출·이체 출금)은 기록 카드와 상세에 자동 합산돼요.</div>
-        </div>
-
         <div class="modal-foot">
           ${!isNew ? `<button class="btn btn-danger" data-act="mem-delete" data-id="${d.id}" ${d.busy ? 'disabled' : ''}>삭제</button><span class="spacer"></span>` : ''}
           <button class="btn" data-act="modal-close" ${d.busy ? 'disabled' : ''}>취소</button>
@@ -1034,37 +839,9 @@
     </div></div>`;
   }
 
-  function txLinkModalHTML() {
-    const t = S.data.transactions.find(x => x.id === S.modal.txId);
-    if (!t) return '';
-    const mems = S.data.memories.slice().sort((a, b) => {
-      const da = memoryDate(a) || '', db = memoryDate(b) || '';
-      if (da !== db) return db.localeCompare(da);
-      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
-    });
-    const isOut = isSpendKind(t.kind);
-    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" id="tx-link-modal" style="max-width:480px" role="dialog" aria-label="기록에 연결">
-      <div class="modal-head"><h3 class="modal-title">기록에 연결</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
-      <div class="modal-body">
-        <div class="card" style="margin-bottom:12px;padding:14px 16px;box-shadow:none;background:var(--gray);border:0">
-          <div style="font-weight:800;font-size:15px">${esc(t.merchant || '(' + kindLabel(t.kind) + ')')}</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-top:2px">${esc(fullDateLabel(dateKey(t.occurred_at)))} · ${esc(t.category_name || kindLabel(t.kind))}</div>
-          <div style="font-weight:800;margin-top:6px" class="num">${isOut ? '−' : ''}${won(t.amount)}</div>
-        </div>
-        ${mems.length ? mems.map(m => `<button class="d-pick-row" data-act="tx-link-pick" data-id="${m.id}" data-tx="${t.id}">
-            <div class="n"><b>${esc(m.title)}</b><small>${esc(rangeLabel(m))}</small></div>
-            <span class="a">${won(m.expense_total)}</span>
-          </button>`).join('') + `<button class="btn btn-block" data-act="tx-link-new" data-tx="${t.id}" style="margin-top:2px">＋ 새 기록으로 만들고 연결</button>`
-          : `<div class="empty" style="padding:18px 10px"><span class="big">💝</span>아직 기록이 없어요</div><button class="btn btn-primary btn-block" data-act="tx-link-new" data-tx="${t.id}">새 기록 만들기</button>`}
-        <div class="modal-foot" style="margin-top:12px"><button class="btn btn-block" data-act="modal-close">취소</button></div>
-      </div>
-    </div></div>`;
-  }
-
   /* ═══════════════ memory draft ═══════════════ */
   function openMemoryEdit(memId, opts) {
     const mem = memId ? S.data.memories.find(m => m.id === memId) : null;
-    const linked = mem ? linkedTxFor(mem.id).filter(t => !t.canceled) : [];
     const lastAuthor = localStorage.getItem(AUTHOR_KEY);
     const o = opts || {};
     const d = {
@@ -1081,11 +858,8 @@
       existingPhotos: mem ? (mem.photos || []).slice() : [],
       removedPhotoIds: new Set(),
       newPhotos: [],
-      originalLinked: new Set(linked.map(t => t.id)),
-      linkedTxIds: new Set(linked.map(t => t.id)),
       busy: false, compressing: false, progress: '',
     };
-    if (opts && opts.linkTxId) d.linkedTxIds.add(opts.linkTxId);
     S.draft = d;
     S.modal = { type: 'mem-edit' };
     renderModal();
@@ -1159,13 +933,6 @@
     if (failed) toast(`사진 ${failed}장을 불러오지 못했어요 (지원하지 않는 형식이거나 손상된 사진)`, true);
   }
 
-  function updateDraftTxSummary() {
-    const d = S.draft; if (!d) return;
-    const el = $('#tx-link-summary'); if (!el) return;
-    const sel = S.data.transactions.filter(t => d.linkedTxIds.has(t.id) && isSpendKind(t.kind));
-    el.textContent = `(${d.linkedTxIds.size}건 선택 · ${won(sum(sel.map(t => num(t.amount))))})`;
-  }
-
   async function saveMemoryDraft() {
     const d = S.draft; if (!d || d.busy) return;
     const title = String(d.title || '').trim();
@@ -1220,18 +987,6 @@
         }
       }
 
-      // 지출 연결 변경 반영
-      for (const txId of [...d.linkedTxIds]) {
-        if (d.originalLinked.has(txId)) continue;
-        const rr = await rpc('ledger_date_tx_link', { p_token: S.token, p_tx_id: txId, p_memory_id: d.id });
-        if (!rr || !rr.ok) throw new Error('지출 연결에 실패했어요');
-      }
-      for (const txId of [...d.originalLinked]) {
-        if (d.linkedTxIds.has(txId)) continue;
-        const rr = await rpc('ledger_date_tx_link', { p_token: S.token, p_tx_id: txId, p_memory_id: null });
-        if (!rr || !rr.ok) throw new Error('지출 연결을 해제하지 못했어요');
-      }
-
       d.busy = false;
       closeModal();
       await loadData();
@@ -1256,7 +1011,7 @@
 
   async function deleteMemory(id) {
     if (!id) return;
-    if (!confirm('이 기록을 삭제할까요?\n사진과 지출 연결이 함께 해제돼요.')) return;
+    if (!confirm('이 기록을 삭제할까요?\n사진도 함께 삭제돼요.')) return;
     const mem = S.data.memories.find(m => m.id === id);
     const r = await rpc('ledger_date_memory_delete', { p_token: S.token, p_id: id });
     if (!r || !r.ok) throw new Error('기록을 삭제하지 못했어요');
@@ -1281,31 +1036,25 @@
 
   /* ═══════════════ events ═══════════════ */
   let acting = false;
-  const GUARDED = new Set(['draft-save', 'mem-delete', 'tx-link-pick', 'tx-unlink', 'logout']);
+  const GUARDED = new Set(['draft-save', 'mem-delete', 'logout']);
 
   async function handleAct(act, el) {
     if (acting && GUARDED.has(act)) return;
     switch (act) {
-      case 'tab': {
-        S.tab = el.dataset.tab;
-        S.modal = null; closeDraftCleanup();
-        render(); window.scrollTo(0, 0);
-        break;
-      }
       case 'logout': {
         acting = true;
         try { await rpc('ledger_logout', { p_token: S.token }); } catch (e) { }
         finally { acting = false; }
         localStorage.removeItem(DATE_TOKEN_KEY);
         clearPhotoCache(); closeDraftCleanup();
-        S.token = null; S.modal = null; S.tab = 'memories'; S.memQuery = ''; S.memMonth = 'all'; S.memTag = 'all';
+        S.token = null; S.modal = null; S.memQuery = ''; S.memMonth = 'all'; S.memTag = 'all';
         S.memView = 'timeline'; S.mapStep = 1; S.mapSido = null; S.mapSidoPrev = null; S.mapSigungu = null; S.mapFocusMem = null;
-        S.data = { accounts: [], transactions: [], memories: [] };
+        S.data = { memories: [] };
         render();
         break;
       }
       case 'mem-add': {
-        if (S.tab === 'memories' && S.memView === 'map' && S.mapSido) {
+        if (S.memView === 'map' && S.mapSido) {
           openMemoryEdit(null, S.mapSido === OVERSEAS ? { sido: OVERSEAS } : { sido: S.mapSido, sigungu: S.mapSigungu || '' });
         } else openMemoryEdit(null);
         break;
@@ -1374,7 +1123,7 @@
         const m = S.data.memories.find(x => x.id === id);
         if (!m || !regionLabel(m)) break;
         S.modal = null;
-        S.tab = 'memories'; S.memView = 'map';
+        S.memView = 'map';
         if (m.sido === OVERSEAS) {
           S.mapSidoPrev = (S.mapSido && SIDO_SET.has(S.mapSido)) ? S.mapSido : S.mapSidoPrev;
           S.mapSido = OVERSEAS; S.mapStep = 1; S.mapSigungu = null;
@@ -1427,33 +1176,6 @@
       }
       case 'draft-save': acting = true; try { await saveMemoryDraft(); } finally { acting = false; } break;
       case 'set-tag': S.memTag = el.dataset.val; render(); break;
-      case 'tx-link-open': S.modal = { type: 'tx-link', txId: el.dataset.id }; renderModal(); break;
-      case 'tx-link-new': openMemoryEdit(null, { linkTxId: el.dataset.tx }); break;
-      case 'tx-link-pick': {
-        const txId = el.dataset.tx, memId = el.dataset.id;
-        const mem = S.data.memories.find(m => m.id === memId);
-        acting = true;
-        try {
-          const r = await rpc('ledger_date_tx_link', { p_token: S.token, p_tx_id: txId, p_memory_id: memId });
-          if (!r || !r.ok) throw new Error('연결에 실패했어요');
-          S.modal = null;
-          await loadData();
-          keepScrollRender();
-          toast(mem ? `‘${mem.title}’에 연결했어요` : '연결했어요');
-        } finally { acting = false; }
-        break;
-      }
-      case 'tx-unlink': {
-        acting = true;
-        try {
-          const r = await rpc('ledger_date_tx_link', { p_token: S.token, p_tx_id: el.dataset.id, p_memory_id: null });
-          if (!r || !r.ok) throw new Error('연결을 해제하지 못했어요');
-          await loadData();
-          keepScrollRender();
-          toast('연결을 해제했어요');
-        } finally { acting = false; }
-        break;
-      }
       case 'modal-close': closeModal(); break;
       default: break;
     }
@@ -1483,7 +1205,7 @@
         localStorage.setItem(DATE_TOKEN_KEY, r.token);
         S.token = r.token;
         await loadData();
-        S.loginBusy = false; S.tab = 'memories';
+        S.loginBusy = false;
         render(); return;
       }
       S.loginErr = (r && (r.error === 'wrong_pin' || r.error === 'auth')) ? 'PIN이 맞지 않아요'
@@ -1498,13 +1220,7 @@
     const k = el.dataset.change;
     try {
       if (k === 'mem-month') { S.memMonth = el.value; render(); }
-      else if (k === 'ledger-month') { S.ledgerMonth = el.value; render(); }
       else if (k === 'mem-photos') { await addPhotoFiles(el.files); }
-      else if (k === 'mem-tx') {
-        if (!S.draft) return;
-        if (el.checked) S.draft.linkedTxIds.add(el.value); else S.draft.linkedTxIds.delete(el.value);
-        updateDraftTxSummary();
-      }
       else if (k === 'map-sido') {
         const v = el.value || null;
         if (v && !SIDO_SET.has(v)) return;

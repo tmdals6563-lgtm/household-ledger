@@ -10,7 +10,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <script>
 (function () {
-  // 예전 데이트통장 공유 링크(?view=date)는 전용 페이지(date.html)로 보낸다
+  // 예전 공유 링크(?view=date)는 「우리, 기록」(date.html)으로 보낸다
   try {
     var q = new URLSearchParams(location.search);
     if (q.get('view') === 'date') {
@@ -29,6 +29,6 @@
 <div id="toast-root" aria-live="assertive"></div>
 <script src="config.js?v=8"></script>
 <script src="vendor/xlsx.full.min.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
