@@ -8,19 +8,6 @@
 <meta name="description" content="토스 스타일 개인 가계부">
 <title>가계부</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<script>
-(function () {
-  // 예전 공유 링크(?view=date)는 「우리, 기록」(date.html)으로 보낸다
-  try {
-    var q = new URLSearchParams(location.search);
-    if (q.get('view') === 'date') {
-      q.delete('view');
-      var qs = q.toString();
-      location.replace('date.html' + (qs ? '?' + qs : '') + (location.hash || ''));
-    }
-  } catch (e) { }
-})();
-</script>
 <link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body>
@@ -29,6 +16,6 @@
 <div id="toast-root" aria-live="assertive"></div>
 <script src="config.js?v=8"></script>
 <script src="vendor/xlsx.full.min.js?v=8"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

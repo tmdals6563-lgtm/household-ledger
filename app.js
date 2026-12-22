@@ -213,7 +213,7 @@
         <form id="setup-form" style="text-align:left">
           <div class="setup-field"><label>개인 PIN (4자 이상)</label><input class="input" id="setup-pin" type="password" inputmode="numeric" autocomplete="new-password" required minlength="4"></div>
           <div class="setup-field"><label>개인 PIN 확인</label><input class="input" id="setup-pin2" type="password" inputmode="numeric" autocomplete="new-password" required minlength="4"></div>
-          <div class="setup-field"><label>데이트통장 공유 PIN (선택 · 4자 이상)</label><input class="input" id="setup-dpin" type="password" inputmode="numeric" autocomplete="new-password"></div>
+          <div class="setup-field"><label>공유 PIN (선택 · 4자 이상)</label><input class="input" id="setup-dpin" type="password" inputmode="numeric" autocomplete="new-password"></div>
           <div class="auth-err" id="setup-err"></div>
           <button class="btn btn-primary btn-block" type="submit">시작하기</button>
         </form>
@@ -225,7 +225,7 @@
         const err = $('#setup-err');
         if (pin.length < 4) { err.textContent = 'PIN은 4자 이상이어야 해요'; return; }
         if (pin !== pin2) { err.textContent = 'PIN이 서로 달라요'; return; }
-        if (dpin && dpin.length < 4) { err.textContent = '데이트통장 PIN은 4자 이상이어야 해요'; return; }
+        if (dpin && dpin.length < 4) { err.textContent = '공유 PIN은 4자 이상이어야 해요'; return; }
         try {
           const r = await rpc('ledger_setup', { p_owner_pin: pin, p_date_pin: dpin || null });
           if (!r.ok) { err.textContent = '설정에 실패했어요 (' + (r.error || '') + ')'; return; }
@@ -246,7 +246,7 @@
         <div class="auth-err">${esc(S.loginErr || '')}</div>
         <button class="btn btn-primary btn-block" type="submit" ${S.loginBusy ? 'disabled' : ''}>${S.loginBusy ? '확인 중…' : '열기'}</button>
       </form>
-      <div class="auth-links">${S.status && S.status.ok ? '둘만의 기록·전국 지도는 「우리, 기록」(date.html)에서 볼 수 있어요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
+      ${S.status && S.status.ok ? '' : '<div class="auth-links">서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.</div>'}
     </div></div>`;
     const form = $('#login-form');
     form.addEventListener('submit', async ev => {
@@ -629,25 +629,14 @@
   function dateTabHTML() {
     const live = S.accounts.filter(a => !a.archived);
     const shared = live.filter(a => a.is_date_shared);
-    const link = location.origin + location.pathname.replace(/index\.html$/, '') + 'date.html';
     return `
     <div class="page-head">
-      <div><div class="page-title">데이트통장</div><div class="page-sub">데이트통장으로 분류한 계좌·카드와 「우리, 기록」 PIN을 관리해요</div></div>
+      <div><div class="page-title">데이트통장</div><div class="page-sub">데이트통장으로 분류한 계좌·카드와 공유 PIN을 관리해요</div></div>
     </div>
     <div class="card">
-      <div class="card-head"><h3 class="card-title">우리, 기록 페이지</h3><span class="mini-badge date">PIN 보호</span></div>
-      <div class="link-box">
-        <code id="share-link">${esc(link)}</code>
-        <button class="btn btn-sm btn-primary" data-act="copy" data-val="${esc(link)}">복사</button>
-        <a class="btn btn-sm" href="${esc(link)}" target="_blank" rel="noopener">미리보기</a>
-      </div>
-      <p style="font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.6">상대방은 위 주소를 열고 <b>공유 PIN</b>을 입력하면 둘만의 기록과 전국 지도를 함께 볼 수 있어요. 이 가계부의 계좌·카드 내역은 보이지 않아요.</p>
-      <div class="kv" style="margin-top:8px;border-top:1px solid var(--line);padding-top:12px"><span>데이트통장 분류 계좌·카드</span><b>${shared.length}개</b></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3 class="card-title">데이트통장 PIN</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
-      <p style="font-size:13px;color:var(--sub);margin-bottom:12px">${S.me && S.me.date_pin_set ? '상대방이 「우리, 기록」 페이지를 열 때 이 PIN을 입력해요. 개인 PIN과 다른 번호로 정하세요.' : '「우리, 기록」 페이지를 쓰려면 전용 PIN을 설정해 주세요.'}</p>
-      <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '데이트통장 PIN 변경' : '데이트통장 PIN 설정'}</button>
+      <div class="card-head"><h3 class="card-title">공유 PIN</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
+      <p style="font-size:13px;color:var(--sub);margin-bottom:12px">${S.me && S.me.date_pin_set ? '함께 공유할 때 쓰는 별도 PIN이에요. 개인 PIN과 다른 번호로 정하세요.' : '함께 공유하려면 별도 공유 PIN을 설정해 주세요. 개인 PIN과 다른 번호로 정하세요.'}</p>
+      <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '공유 PIN 변경' : '공유 PIN 설정'}</button>
     </div>
     <div class="asset-group">
       <div class="asset-group-title"><span>공유할 계좌·카드 지정</span><span>${shared.length}개 공유 중</span></div>
@@ -874,9 +863,9 @@
   function datePinModalHTML() {
     return `<div class="modal-backdrop" data-act="modal-backdrop">
       <div class="modal" style="max-width:420px">
-        <div class="modal-head"><h3 class="modal-title">데이트통장 PIN ${S.me && S.me.date_pin_set ? '변경' : '설정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-head"><h3 class="modal-title">공유 PIN ${S.me && S.me.date_pin_set ? '변경' : '설정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
         <div class="modal-body">
-          <div class="field"><label>새 데이트통장 PIN (4자 이상)</label><input class="input" id="d-pin" type="password" inputmode="numeric" maxlength="64" autocomplete="new-password"></div>
+          <div class="field"><label>새 공유 PIN (4자 이상)</label><input class="input" id="d-pin" type="password" inputmode="numeric" maxlength="64" autocomplete="new-password"></div>
           <div class="field"><label>새 PIN 확인</label><input class="input" id="d-pin2" type="password" inputmode="numeric" maxlength="64" autocomplete="new-password"></div>
           <div class="modal-foot"><button class="btn" data-act="modal-close">취소</button><button class="btn btn-primary" data-act="save-date-pin">저장</button></div>
         </div>
@@ -1073,7 +1062,7 @@
         try {
           const r = await rpc('ledger_set_date_pin', { p_token: S.token, p_new: p1 });
           if (!r.ok) throw new Error(r.error || '저장 실패');
-          closeModal(); toast('데이트통장 PIN을 저장했어요'); await loadAll(); render();
+          closeModal(); toast('공유 PIN을 저장했어요'); await loadAll(); render();
         } finally { acting = false; }
         break;
       }
