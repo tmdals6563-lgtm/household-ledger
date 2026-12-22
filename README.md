@@ -11,7 +11,7 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | 파일 | 설명 |
 | --- | --- |
 | `index.html` | 개인 가계부 앱 셸 (단일 페이지) |
-| `app.js` | 대시보드·거래·자산·확인함·데이트통장(계좌 분류·공유 PIN)·명세서 가져오기·설정 |
+| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인/공유 PIN 변경) |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |

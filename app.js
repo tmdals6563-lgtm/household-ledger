@@ -95,8 +95,9 @@
     { id: 'tx', icon: '🧾', label: '거래내역', short: '거래' },
     { id: 'assets', icon: '🏦', label: '자산·대출', short: '자산' },
     { id: 'review', icon: '🔔', label: '알림 확인함', short: '확인함' },
-    { id: 'date', icon: '💙', label: '데이트통장', short: '데이트' },
   ];
+  const VALID_TABS = new Set([...NAV.map(n => n.id), 'settings']);
+  function safeTab(t) { return VALID_TABS.has(t) ? t : 'dashboard'; }
 
   function accMap() { return Object.fromEntries(S.accounts.map(a => [a.id, a])); }
   function catMap() { return Object.fromEntries(S.cats.map(c => [c.id, c])); }
@@ -162,14 +163,14 @@
     const app = $('#app');
     if (!S.ready) { app.innerHTML = `<div class="loading"><div class="spinner"></div>불러오는 중…</div>`; return; }
     if (!S.token) { renderAuth(app); renderModal(); return; }
+    S.tab = safeTab(S.tab);
     app.innerHTML = shellHTML();
     const view = $('#view');
-    if (S.tab === 'dashboard') view.innerHTML = dashboardHTML();
-    else if (S.tab === 'tx') view.innerHTML = txHTML();
+    if (S.tab === 'tx') view.innerHTML = txHTML();
     else if (S.tab === 'assets') view.innerHTML = assetsHTML();
     else if (S.tab === 'review') view.innerHTML = reviewHTML();
-    else if (S.tab === 'date') view.innerHTML = dateTabHTML();
     else if (S.tab === 'settings') view.innerHTML = settingsHTML();
+    else view.innerHTML = dashboardHTML();
     renderModal();
   }
 
@@ -625,35 +626,6 @@
     ${S.review.length ? S.review.map(reviewCardHTML).join('') : `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`}`;
   }
 
-  /* ═══════════════ date tab (owner) ═══════════════ */
-  function dateTabHTML() {
-    const live = S.accounts.filter(a => !a.archived);
-    const shared = live.filter(a => a.is_date_shared);
-    return `
-    <div class="page-head">
-      <div><div class="page-title">데이트통장</div><div class="page-sub">데이트통장으로 분류한 계좌·카드와 공유 PIN을 관리해요</div></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3 class="card-title">공유 PIN</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
-      <p style="font-size:13px;color:var(--sub);margin-bottom:12px">${S.me && S.me.date_pin_set ? '함께 공유할 때 쓰는 별도 PIN이에요. 개인 PIN과 다른 번호로 정하세요.' : '함께 공유하려면 별도 공유 PIN을 설정해 주세요. 개인 PIN과 다른 번호로 정하세요.'}</p>
-      <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '공유 PIN 변경' : '공유 PIN 설정'}</button>
-    </div>
-    <div class="asset-group">
-      <div class="asset-group-title"><span>공유할 계좌·카드 지정</span><span>${shared.length}개 공유 중</span></div>
-      <div class="acc-list">
-        ${live.length ? live.map(a => `<div class="acc-row">
-          <span class="acc-dot" style="background:${esc(a.color || '#3182f6')}"></span>
-          <div class="acc-main">
-            <div class="acc-name">${esc(a.name)} <span class="mini-badge">${KIND_LABEL[a.kind] || a.kind}</span></div>
-            <div class="acc-sub">${a.kind === 'card' ? '사용금액' : '잔액'} ${won(a.balance)}${a.keywords ? ' · 키워드: ' + esc(a.keywords) : ''}</div>
-          </div>
-          <button class="switch ${a.is_date_shared ? 'on' : ''}" data-act="toggle-date" data-id="${a.id}" role="switch" aria-checked="${a.is_date_shared}" aria-label="${esc(a.name)} 데이트통장 공유"></button>
-        </div>`).join('') : `<div class="empty">먼저 자산·대출 탭에서 계좌나 카드를 추가해 주세요.</div>`}
-      </div>
-      <p style="font-size:12px;color:var(--muted);margin-top:8px;padding:0 4px">이 계좌·카드로 들어오는 결제 알림은 자동으로 데이트통장에 공유돼요.</p>
-    </div>`;
-  }
-
   /* ═══════════════ settings ═══════════════ */
   function settingsHTML() {
     const webhookUrl = CFG.url + CFG.functionsPath + 'ingest_notification';
@@ -703,6 +675,12 @@
         </div>
         <div class="field"><label>새 PIN 확인</label><input class="input" id="pin-new2" type="password" inputmode="numeric" autocomplete="new-password"></div>
         <button class="btn btn-primary btn-sm" data-act="save-owner-pin">PIN 변경</button>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">${S.me && S.me.date_pin_set ? '🔑 공유 PIN 변경' : '🔑 공유 PIN 설정'}</h3>${S.me && S.me.date_pin_set ? '<span class="mini-badge date">설정됨</span>' : '<span class="mini-badge review">미설정</span>'}</div>
+        <p style="font-size:13px;color:var(--sub);margin-bottom:12px">별도 공유 앱 로그인 PIN을 변경해요</p>
+        <button class="btn btn-sm" data-act="set-date-pin">${S.me && S.me.date_pin_set ? '공유 PIN 변경' : '공유 PIN 설정'}</button>
       </section>
 
       <section class="card">
@@ -950,12 +928,12 @@
   }
 
   let acting = false;
-  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'save-date-pin', 'import-run', 'toggle-date', 'del-cat', 'unarchive-acc']);
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'save-date-pin', 'import-run', 'del-cat', 'unarchive-acc']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
       case 'tab': {
-        S.tab = el.dataset.tab; closeModal(); render(); window.scrollTo(0, 0); break;
+        S.tab = safeTab(el.dataset.tab); closeModal(); render(); window.scrollTo(0, 0); break;
       }
       case 'month-prev': S.month = addMonth(S.month, -1); await reloadMonth(); render(); break;
       case 'month-next': S.month = addMonth(S.month, 1); await reloadMonth(); render(); break;
@@ -1041,18 +1019,6 @@
       case 'import-run': acting = true; try { await runImport(); } finally { acting = false; } break;
       case 'import-done': S.modal = null; S.importState = null; S.tab = 'tx'; render(); break;
       case 'copy': await copyText(el.dataset.val || ''); break;
-      case 'toggle-date': {
-        const a = S.accounts.find(x => x.id === el.dataset.id); if (!a) break;
-        acting = true;
-        try {
-          const payload = Object.assign({}, a, { is_date_shared: !a.is_date_shared });
-          const r = await rpc('ledger_account_save', { p_token: S.token, p_account: payload });
-          if (!r.ok) throw new Error(r.error || '저장 실패');
-          toast(!a.is_date_shared ? '데이트통장에 공유했어요' : '공유를 해제했어요');
-          await loadAll(); render();
-        } finally { acting = false; }
-        break;
-      }
       case 'set-date-pin': openModal({ type: 'date-pin' }); break;
       case 'save-date-pin': {
         const p1 = $('#d-pin').value.trim(), p2 = $('#d-pin2').value.trim();
