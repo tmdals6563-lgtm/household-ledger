@@ -1,4 +1,4 @@
-/* 우리, 기록 — 데이트통장·추억 전용 페이지 / 토스 스타일(따뜻한 로즈 테마), PC·모바일 반응형 */
+/* 우리, 기록 — 데이트통장·기록 전용 페이지 / 토스 스타일(따뜻한 로즈 테마), PC·모바일 반응형 */
 :root{
   --rose:#ff5c7a; --rose-d:#e84764; --rose-weak:#ffeef2; --rose-bg:#fff6f8;
   --peach:#ff9c7a; --date-bg:#fbf7f7;
@@ -156,7 +156,7 @@ body.date-body{background:var(--date-bg)}
 .d-tx-pick .d-tx-check .a{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .d-progress{font-size:12.5px;color:var(--rose-d);font-weight:700;margin-top:6px}
 
-/* ── 추억 연결 선택 모달 ─────────────────── */
+/* ── 기록 연결 선택 모달 ─────────────────── */
 .d-pick-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px 12px;border-radius:14px;border:1px solid var(--line);margin-bottom:8px;background:#fff}
 .d-pick-row:hover{border-color:var(--rose);background:var(--rose-bg)}
 .d-pick-row .n{flex:1;min-width:0}

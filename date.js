@@ -1,7 +1,7 @@
-/* 우리, 기록 — 데이트통장·추억 전용 페이지 (vanilla JS, Supabase RPC 전용)
+/* 우리, 기록 — 데이트통장·기록 전용 페이지 (vanilla JS, Supabase RPC 전용)
  *  - date 스코프 PIN 로그인(ledger_date_login)만 사용
  *  - 개인 가계부(자산·대출·설정·개인 거래) 메뉴/기능 없음
- *  - 추억 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 데이트통장 내역(공유 계좌·카드) + 지출 연결
+ *  - 기록 타임라인 + 대한민국 시·도 / 시·군·구 색칠 지도(로컬 SVG 번들·외부 요청 0) + 데이트통장 내역(공유 계좌·카드) + 지출 연결
  */
 (function () {
   'use strict';
@@ -156,12 +156,12 @@
     data: { accounts: [], transactions: [], memories: [] },
     tab: 'memories',
     memMonth: 'all', memTag: 'all', memQuery: '',
-    memView: 'timeline',          // 추억 탭 보기: 'timeline' | 'map'
+    memView: 'timeline',          // 기록 탭 보기: 'timeline' | 'map'
     mapStep: 1,                   // 색칠 지도 단계: 1 = 전국 시·도 선택, 2 = 선택한 시·도의 시·군·구
     mapSido: null,                // Step 1에서 고른 시·도 이름(또는 '해외' 패널이 열린 상태)
     mapSidoPrev: null,            // 해외 패널을 닫거나 Step 2에서 돌아올 때 되돌아갈 국내 시·도
     mapSigungu: null,             // Step 2에서 선택한 시·군·구 이름
-    mapFocusMem: null,            // 저장·상세에서 지도로 이동할 때 강조할 추억 id
+    mapFocusMem: null,            // 저장·상세에서 지도로 이동할 때 강조할 기록 id
     ledgerMonth: nowMonthKST(),
     loginErr: '', loginBusy: false,
     modal: null, draft: null,
@@ -253,7 +253,7 @@
         <div class="auth-err">${esc(S.loginErr || '')}</div>
         <button class="btn btn-primary btn-block" type="submit" ${S.loginBusy ? 'disabled' : ''}>${S.loginBusy ? '확인 중…' : '열기'}</button>
       </form>`}
-      <div class="auth-links">${S.status && S.status.ok ? '이 페이지에서는 공유된 데이트통장과 둘만의 추억만 볼 수 있어요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
+      <div class="auth-links">${S.status && S.status.ok ? '이 페이지에서는 공유된 데이트통장과 둘만의 기록만 볼 수 있어요' : '서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'}</div>
     </div></div>`;
   }
 
@@ -265,7 +265,7 @@
         <div class="d-top-in">
           <div class="d-brand"><span class="logo">💑</span><span>우리, 기록</span></div>
           <nav class="d-tabs" aria-label="페이지 메뉴">
-            <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="tab-memories">💝 추억 <span class="cnt">${memCount}</span></button>
+            <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="tab-memories">💝 기록 <span class="cnt">${memCount}</span></button>
             <button class="${S.tab === 'ledger' ? 'on' : ''}" data-act="tab" data-tab="ledger" id="tab-ledger">💳 데이트통장 내역</button>
           </nav>
           <button class="btn btn-sm btn-ghost" data-act="logout" id="logout-btn">나가기</button>
@@ -273,7 +273,7 @@
       </header>
       <main class="d-main" id="view"></main>
       <nav class="d-bottom" aria-label="페이지 메뉴">
-        <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="btab-memories"><span class="ico">💝</span><span>추억</span></button>
+        <button class="${S.tab === 'memories' ? 'on' : ''}" data-act="tab" data-tab="memories" id="btab-memories"><span class="ico">💝</span><span>기록</span></button>
         <button class="${S.tab === 'ledger' ? 'on' : ''}" data-act="tab" data-tab="ledger" id="btab-ledger"><span class="ico">💳</span><span>데이트통장</span></button>
       </nav>
     </div>`;
@@ -350,7 +350,7 @@
 
   function timelineHTML(list) {
     if (!list.length) {
-      return `<div class="card"><div class="empty" style="padding:36px 16px"><span class="big">🔎</span>조건에 맞는 추억이 없어요</div></div>`;
+      return `<div class="card"><div class="empty" style="padding:36px 16px"><span class="big">🔎</span>조건에 맞는 기록이 없어요</div></div>`;
     }
     const groups = new Map();
     for (const m of list) {
@@ -434,8 +434,8 @@
       if (Math.hypot(pos[0] - s.anchor[0], pos[1] - s.anchor[1]) > 22) {
         leaders += `<line class="d-leader" x1="${s.anchor[0]}" y1="${s.anchor[1]}" x2="${pos[0]}" y2="${pos[1]}"></line>`;
       }
-      paths += `<path class="d-region d-sido-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" d="${s.path}"><title>${esc(s.name)} · 추억 ${n}개</title></path>`;
-      labels += `<button type="button" class="d-sido-label ${regionLevel(n)}${n ? ' has' : ''}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" style="left:${pct(pos[0], vb[2])}%;top:${pct(pos[1], vb[3])}%" aria-label="${esc(s.name)} 추억 ${n}개 보기" aria-pressed="${on}"><span class="nm">${esc(s.short)}</span>${n ? `<span class="badge">${n}</span>` : ''}</button>`;
+      paths += `<path class="d-region d-sido-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" d="${s.path}"><title>${esc(s.name)} · 기록 ${n}개</title></path>`;
+      labels += `<button type="button" class="d-sido-label ${regionLevel(n)}${n ? ' has' : ''}${on ? ' on' : ''}" data-act="map-sido-pick" data-sido="${esc(s.name)}" style="left:${pct(pos[0], vb[2])}%;top:${pct(pos[1], vb[3])}%" aria-label="${esc(s.name)} 기록 ${n}개 보기" aria-pressed="${on}"><span class="nm">${esc(s.short)}</span>${n ? `<span class="badge">${n}</span>` : ''}</button>`;
     }
     return `<div class="d-mapstage d-mapstage-sido" id="sido-stage" data-vb="${vb.join(',')}" style="${stageStyle(vb)}">
         <svg class="d-svg" id="sido-map" viewBox="${vb.join(' ')}" role="img" aria-label="대한민국 시·도 지도">${leaders}${paths}</svg>
@@ -454,21 +454,21 @@
       if (!g.path) continue;
       const n = c.sigungu.get(sidoName + '|' + g.name) || 0;
       const on = S.mapSigungu === g.name;
-      paths += `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(g.name)}" d="${g.path}"><title>${esc(g.name)} · 추억 ${n}개</title></path>`;
+      paths += `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(g.name)}" d="${g.path}"><title>${esc(g.name)} · 기록 ${n}개</title></path>`;
     }
     const insets = d.insets.map(ins => {
       const w = Math.max(66, Math.round(ins.width * 0.78));
       const pieces = ins.pieces.map(pc => {
         const n = c.sigungu.get(sidoName + '|' + pc.name) || 0;
         const on = S.mapSigungu === pc.name;
-        return `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(pc.name)}" d="${pc.path}"><title>${esc(pc.name)} · 추억 ${n}개</title></path>`;
+        return `<path class="d-region d-sigungu-region ${regionLevel(n)}${on ? ' on' : ''}" data-act="map-sigungu-pick" data-sido="${esc(sidoName)}" data-sigungu="${esc(pc.name)}" d="${pc.path}"><title>${esc(pc.name)} · 기록 ${n}개</title></path>`;
       }).join('');
       return `<div class="d-inset" style="width:${w}px"><div class="d-inset-title">${esc(ins.label)}</div><svg viewBox="0 0 ${ins.width} ${ins.height}" style="width:${Math.round(w * 0.86)}px;aspect-ratio:${ins.width} / ${ins.height}" role="img" aria-label="${esc(ins.label)}">${pieces}</svg></div>`;
     }).join('');
     return `<div class="d-mapstep" id="map-step-2" data-step="2">
       <div class="d-step2bar d-mapcard-wide" id="map-step2-bar">
         <button type="button" class="d-backbtn" data-act="map-back" id="map-back-btn">← 전국 시·도로 돌아가기</button>
-        <div class="d-step2title"><h3 id="map-step2-sido"><span class="d-step-pill">2단계</span> 📍 ${esc(sidoName)}</h3><small>${d.sigungu.length}개 시·군·구 · 다녀온 곳 ${visited}곳 · 추억 ${sidoMem}개</small></div>
+        <div class="d-step2title"><h3 id="map-step2-sido"><span class="d-step-pill">2단계</span> 📍 ${esc(sidoName)}</h3><small>${d.sigungu.length}개 시·군·구 · 다녀온 곳 ${visited}곳 · 기록 ${sidoMem}개</small></div>
         <select class="select d-map-select" id="map-sigungu-sel" data-change="map-sigungu" aria-label="시·군·구 선택">
           <option value="">시·군·구 선택</option>
           ${d.sigungu.map(g => `<option value="${esc(g.name)}" ${S.mapSigungu === g.name ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
@@ -480,7 +480,7 @@
           <div class="d-maplabels" id="detail-labels"></div>
           ${insets}
         </div>
-        <div class="d-maplegend">색이 진할수록 추억이 많아요 · 이름이 가려진 작은 지역은 탭해 보세요</div>
+        <div class="d-maplegend">색이 진할수록 기록이 많아요 · 이름이 가려진 작은 지역은 탭해 보세요</div>
       </section>
       ${regionPanelHTML(c)}
     </div>`;
@@ -493,20 +493,20 @@
     const full = sg ? `${sidoName} ${sg}` : sidoName;
     return `<section class="d-regionpanel" id="map-region-panel">
         <div class="d-sec-head d-regionpanel-head">
-          <div class="d-regionpanel-title"><h2 id="map-region-title">📍 ${esc(full)}</h2><span class="sub" id="map-region-count">${list.length ? `추억 ${list.length}개` : '아직 추억 없음'}</span></div>
-          <button type="button" class="btn btn-primary btn-sm" data-act="map-region-add" id="map-region-add-btn">＋ ${esc(where)} 추억 기록하기</button>
+          <div class="d-regionpanel-title"><h2 id="map-region-title">📍 ${esc(full)}</h2><span class="sub" id="map-region-count">${list.length ? `기록 ${list.length}개` : '아직 기록 없음'}</span></div>
+          <button type="button" class="btn btn-primary btn-sm" data-act="map-region-add" id="map-region-add-btn">＋ ${esc(where)} 기록하기</button>
         </div>
-        <div id="map-region-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:24px 14px"><span class="big">💝</span>${esc(full)}에 아직 기록한 추억이 없어요</div></div>`}</div>
+        <div id="map-region-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:24px 14px"><span class="big">💝</span>${esc(full)}에 아직 남긴 기록이 없어요</div></div>`}</div>
       </section>`;
   }
 
   function overseasPanelHTML() {
     const list = S.data.memories.filter(m => m.sido === OVERSEAS).sort(byDateDesc);
     return `<div class="d-mapcard-head">
-        <div class="d-mapcard-title"><h3>✈️ 해외여행 추억</h3><small>다녀온 해외 ${list.length}곳</small></div>
-        <button type="button" class="btn btn-primary btn-sm" data-act="map-overseas-add" id="map-overseas-add-btn">＋ 해외 추억 기록하기</button>
+        <div class="d-mapcard-title"><h3>✈️ 해외여행 기록</h3><small>다녀온 해외 ${list.length}곳</small></div>
+        <button type="button" class="btn btn-primary btn-sm" data-act="map-overseas-add" id="map-overseas-add-btn">＋ 해외 기록하기</button>
       </div>
-      <div id="map-overseas-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:26px 14px"><span class="big">✈️</span>아직 기록한 해외 추억이 없어요</div></div>`}</div>`;
+      <div id="map-overseas-list">${list.length ? list.map(memoryCardHTML).join('') : `<div class="card"><div class="empty" style="padding:26px 14px"><span class="big">✈️</span>아직 남긴 해외 기록이 없어요</div></div>`}</div>`;
   }
 
   function mapStatsHTML(c) {
@@ -526,7 +526,7 @@
     const visitedSg = sel && d ? d.sigungu.filter(g => (c.sigungu.get(sel + '|' + g.name) || 0) > 0).length : 0;
     const memCount = sel ? (c.sido.get(sel) || 0) : 0;
     const info = sel
-      ? `<div class="d-stepinfo" id="map-step1-info"><b id="map-step1-sido">📍 ${esc(sel)}</b><span id="map-step1-sub">다녀온 시·군·구 ${visitedSg}곳 · 추억 ${memCount}개</span></div>`
+      ? `<div class="d-stepinfo" id="map-step1-info"><b id="map-step1-sido">📍 ${esc(sel)}</b><span id="map-step1-sub">다녀온 시·군·구 ${visitedSg}곳 · 기록 ${memCount}개</span></div>`
       : `<div class="d-stepinfo is-empty" id="map-step1-info"><b id="map-step1-sido">시·도를 선택하세요</b><span id="map-step1-sub">지도에서 시·도를 누르거나 드롭다운에서 고르면 시·군·구 지도로 이어져요</span></div>`;
     return `<div class="d-mapstep" id="map-step-1" data-step="1">
         <section class="d-mapcard d-mapcard-wide" id="map-card-sido">
@@ -624,7 +624,7 @@
     const list = filteredMemories();
     const isMap = S.memView === 'map';
 
-    const toggleHTML = `<div class="d-viewtoggle" role="group" aria-label="추억 보기 방식">
+    const toggleHTML = `<div class="d-viewtoggle" role="group" aria-label="기록 보기 방식">
         <button type="button" class="${!isMap ? 'on' : ''}" data-act="mem-view" data-val="timeline" id="mem-view-timeline" aria-pressed="${!isMap}">타임라인</button>
         <button type="button" class="${isMap ? 'on' : ''}" data-act="mem-view" data-val="map" id="mem-view-map" aria-pressed="${isMap}">🗺️ 전국 지도</button>
       </div>`;
@@ -632,17 +632,17 @@
     let body;
     if (!memories.length && !isMap) {
       body = `<div class="card"><div class="empty" style="padding:46px 16px">
-          <span class="big">💝</span>아직 기록한 추억이 없어요
+          <span class="big">💝</span>아직 남긴 기록이 없어요
           <div style="margin-top:4px;font-size:12.5px">여행·데이트를 사진과 함께 남겨 보세요</div>
           <div class="d-empty-btns">
-            <button class="btn btn-primary" data-act="mem-add" id="btn-mem-add-empty">+ 첫 추억 추가</button>
+            <button class="btn btn-primary" data-act="mem-add" id="btn-mem-add-empty">+ 첫 기록 추가</button>
             <button class="btn" data-act="mem-view" data-val="map" id="btn-mem-map-empty">🗺️ 전국 지도에서 기록하기</button>
           </div>
         </div></div>`;
     } else {
       const filterHTML = (!isMap && memories.length) ? `<section class="card d-filter" id="mem-filter">
         <div class="d-filter-row">
-          <div class="d-search"><input id="mem-search" type="search" data-input="mem-search" placeholder="추억 검색" value="${esc(S.memQuery)}" autocomplete="off" aria-label="추억 검색"></div>
+          <div class="d-search"><input id="mem-search" type="search" data-input="mem-search" placeholder="기록 검색" value="${esc(S.memQuery)}" autocomplete="off" aria-label="기록 검색"></div>
           <select class="select" data-change="mem-month" id="mem-month-sel" aria-label="월 필터">
             <option value="all" ${S.memMonth === 'all' ? 'selected' : ''}>전체 달</option>
             ${months.map(mm => `<option value="${mm}" ${S.memMonth === mm ? 'selected' : ''}>${monthLabel(mm)}</option>`).join('')}
@@ -655,17 +655,17 @@
       </section>` : '';
       body = `
       <div class="d-sec-head">
-        <h2>${isMap ? '전국 지도' : '추억 타임라인'}</h2>
+        <h2>${isMap ? '전국 지도' : '기록 타임라인'}</h2>
         <div class="d-head-actions">
           ${toggleHTML}
-          <button class="btn btn-primary btn-sm" data-act="mem-add" id="btn-mem-add">+ 추억 추가</button>
+          <button class="btn btn-primary btn-sm" data-act="mem-add" id="btn-mem-add">+ 기록 추가</button>
         </div>
       </div>
       ${filterHTML}
       ${isMap ? mapViewHTML() : `<div id="mem-timeline">${timelineHTML(list)}</div>`}`;
     }
     return `<section class="d-hero">
-        <div class="hero-label">함께 기록한 추억</div>
+        <div class="hero-label">함께한 순간 기록</div>
         <div class="hero-value">${memories.length}개</div>
         <div class="hero-sub">사진 ${photoCount}장 · 연결된 지출 ${won(linkedTotal)}</div>
       </section>${body}`;
@@ -682,9 +682,9 @@
     let side = '';
     if (!t.canceled) {
       if (mem) {
-        side = `<span class="d-linked-wrap"><button class="d-linked-chip" data-act="mem-open" data-id="${mem.id}" title="연결된 추억 열기">💝 ${esc(mem.title)}</button><button class="d-unlink" data-act="tx-unlink" data-id="${t.id}" aria-label="연결 해제">해제</button></span>`;
+        side = `<span class="d-linked-wrap"><button class="d-linked-chip" data-act="mem-open" data-id="${mem.id}" title="연결된 기록 열기">💝 ${esc(mem.title)}</button><button class="d-unlink" data-act="tx-unlink" data-id="${t.id}" aria-label="연결 해제">해제</button></span>`;
       } else {
-        side = `<button class="d-link-btn" data-act="tx-link-open" data-id="${t.id}">추억에 연결</button>`;
+        side = `<button class="d-link-btn" data-act="tx-link-open" data-id="${t.id}">기록에 연결</button>`;
       }
     }
     return `<div class="d-tx-row ${t.canceled ? 'canceled' : ''}" data-tx-row="${t.id}">
@@ -898,12 +898,12 @@
       const isOut = isSpendKind(t.kind);
       const ds = dateKey(t.occurred_at);
       return `<label class="d-tx-check"><input type="checkbox" data-change="mem-tx" value="${t.id}" ${d.linkedTxIds.has(t.id) ? 'checked' : ''} ${d.busy ? 'disabled' : ''}>
-        <span class="n"><b>${esc(t.merchant || '(' + kindLabel(t.kind) + ')')}</b><small>${Number(ds.slice(5, 7))}월 ${Number(ds.slice(8, 10))}일 · ${esc(t.category_name || kindLabel(t.kind))}${other ? ' · 다른 추억: ' + esc(other) : ''}</small></span>
+        <span class="n"><b>${esc(t.merchant || '(' + kindLabel(t.kind) + ')')}</b><small>${Number(ds.slice(5, 7))}월 ${Number(ds.slice(8, 10))}일 · ${esc(t.category_name || kindLabel(t.kind))}${other ? ' · 다른 기록: ' + esc(other) : ''}</small></span>
         <span class="a">${isOut ? '−' : ''}${won(t.amount)}</span></label>`;
     }).join('')}</div>` : `<div class="d-hint">연결할 데이트통장 지출 내역이 없어요.</div>`;
 
-    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide" id="mem-edit-modal" role="dialog" aria-label="${isNew ? '새 추억' : '추억 수정'}">
-      <div class="modal-head"><h3 class="modal-title">${isNew ? '새 추억' : '추억 수정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${d.busy ? 'disabled' : ''}>✕</button></div>
+    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide" id="mem-edit-modal" role="dialog" aria-label="${isNew ? '새 기록' : '기록 수정'}">
+      <div class="modal-head"><h3 class="modal-title">${isNew ? '새 기록' : '기록 수정'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${d.busy ? 'disabled' : ''}>✕</button></div>
       <div class="modal-body">
         <div class="field"><label for="mem-title">제목</label><input class="input" id="mem-title" data-input="title" maxlength="200" placeholder="예: 강화도 1박 2일" value="${esc(d.title)}" ${d.busy ? 'disabled' : ''}></div>
         <div class="field-row">
@@ -959,7 +959,7 @@
         <div class="field">
           <label>지출 내역 연결 <span id="tx-link-summary" style="font-weight:600;color:var(--muted)">(${d.linkedTxIds.size}건 선택 · ${won(selSum)})</span></label>
           ${txListHTML}
-          <div class="d-hint">연결한 지출(지출·이체 출금)은 추억 카드와 상세에 자동 합산돼요.</div>
+          <div class="d-hint">연결한 지출(지출·이체 출금)은 기록 카드와 상세에 자동 합산돼요.</div>
         </div>
 
         <div class="modal-foot">
@@ -980,8 +980,8 @@
       return String(b.created_at || '').localeCompare(String(a.created_at || ''));
     });
     const isOut = isSpendKind(t.kind);
-    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" id="tx-link-modal" style="max-width:480px" role="dialog" aria-label="추억에 연결">
-      <div class="modal-head"><h3 class="modal-title">추억에 연결</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" id="tx-link-modal" style="max-width:480px" role="dialog" aria-label="기록에 연결">
+      <div class="modal-head"><h3 class="modal-title">기록에 연결</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
       <div class="modal-body">
         <div class="card" style="margin-bottom:12px;padding:14px 16px;box-shadow:none;background:var(--gray);border:0">
           <div style="font-weight:800;font-size:15px">${esc(t.merchant || '(' + kindLabel(t.kind) + ')')}</div>
@@ -991,8 +991,8 @@
         ${mems.length ? mems.map(m => `<button class="d-pick-row" data-act="tx-link-pick" data-id="${m.id}" data-tx="${t.id}">
             <div class="n"><b>${esc(m.title)}</b><small>${esc(rangeLabel(m))}</small></div>
             <span class="a">${won(m.expense_total)}</span>
-          </button>`).join('') + `<button class="btn btn-block" data-act="tx-link-new" data-tx="${t.id}" style="margin-top:2px">＋ 새 추억으로 만들고 연결</button>`
-          : `<div class="empty" style="padding:18px 10px"><span class="big">💝</span>아직 추억이 없어요</div><button class="btn btn-primary btn-block" data-act="tx-link-new" data-tx="${t.id}">새 추억 만들기</button>`}
+          </button>`).join('') + `<button class="btn btn-block" data-act="tx-link-new" data-tx="${t.id}" style="margin-top:2px">＋ 새 기록으로 만들고 연결</button>`
+          : `<div class="empty" style="padding:18px 10px"><span class="big">💝</span>아직 기록이 없어요</div><button class="btn btn-primary btn-block" data-act="tx-link-new" data-tx="${t.id}">새 기록 만들기</button>`}
         <div class="modal-foot" style="margin-top:12px"><button class="btn btn-block" data-act="modal-close">취소</button></div>
       </div>
     </div></div>`;
@@ -1125,7 +1125,7 @@
       };
       if (d.id) payload.id = d.id;
       const r = await rpc('ledger_date_memory_save', { p_token: S.token, p_memory: payload });
-      if (!r || !r.ok) throw new Error(r && r.error === 'date_range' ? '종료일이 시작일보다 빨라요' : r && r.error === 'bad_region' ? '지역을 다시 선택해 주세요' : r && r.error === 'too_long' ? '입력한 내용이 너무 길어요' : r && r.error === 'bad_location' ? '위치 좌표가 올바르지 않아요' : '추억을 저장하지 못했어요');
+      if (!r || !r.ok) throw new Error(r && r.error === 'date_range' ? '종료일이 시작일보다 빨라요' : r && r.error === 'bad_region' ? '지역을 다시 선택해 주세요' : r && r.error === 'too_long' ? '입력한 내용이 너무 길어요' : r && r.error === 'bad_location' ? '위치 좌표가 올바르지 않아요' : '기록을 저장하지 못했어요');
       d.id = r.memory.id;
       if (d.author_label) localStorage.setItem(AUTHOR_KEY, d.author_label);
 
@@ -1181,7 +1181,7 @@
         S.mapSigungu = (d.sigungu && sigunguNamesOf(d.sido).includes(d.sigungu)) ? d.sigungu : null;
       }
       keepScrollRender();
-      toast(wasNew ? '추억을 추가했어요' : '추억을 수정했어요');
+      toast(wasNew ? '기록을 추가했어요' : '기록을 수정했어요');
     } catch (e) {
       if (e instanceof AuthError) { authLost(); return; }
       d.busy = false; d.progress = '';
@@ -1193,17 +1193,17 @@
 
   async function deleteMemory(id) {
     if (!id) return;
-    if (!confirm('이 추억을 삭제할까요?\n사진과 지출 연결이 함께 해제돼요.')) return;
+    if (!confirm('이 기록을 삭제할까요?\n사진과 지출 연결이 함께 해제돼요.')) return;
     const mem = S.data.memories.find(m => m.id === id);
     const r = await rpc('ledger_date_memory_delete', { p_token: S.token, p_id: id });
-    if (!r || !r.ok) throw new Error('추억을 삭제하지 못했어요');
+    if (!r || !r.ok) throw new Error('기록을 삭제하지 못했어요');
     if (mem) dropPhotoCache((mem.photos || []).map(p => p.id));
     closeDraftCleanup();
     S.modal = null; S.draft = null;
     if (S.mapFocusMem === id) S.mapFocusMem = null;
     await loadData();
     keepScrollRender();
-    toast('추억을 삭제했어요');
+    toast('기록을 삭제했어요');
   }
 
   function stepPhoto(delta) {
