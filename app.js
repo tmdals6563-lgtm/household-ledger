@@ -331,6 +331,14 @@
     }
   }
 
+  /* 취소건 통합 판별 — DB canceled 플래그가 false여도 메모에 '취소일 …'·'명세서 취소'(환불 아닌) 가 있으면 취소로 본다.
+     DB 값을 바꾸지 않고 앱의 모든 집계·표시에 이 함수만 쓴다. */
+  function isTxCanceled(t) {
+    if (!t) return false;
+    if (t.canceled) return true;
+    return /(^|\s|·)(취소일\s+\S|명세서 취소)(?!.*환불)/.test(String(t.memo || ''));
+  }
+
   /* ═══════════════ state ═══════════════ */
   const S = {
     ready: false, status: null,
@@ -338,7 +346,10 @@
     accounts: [], cats: [], rules: [], installments: [], tx: [], review: [], me: null,
     trend: null, prefs: loadPrefs(), offline: false,
     tplFromList: false, installForce: false,
-    filters: { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false },
+    txView: 'list', mExpand: {}, cancelFixBusy: false,
+    bulkMode: false, bulkSel: {}, rvBulkMode: false, rvBulkSel: {}, bulkBusy: false,
+    similarHidden: loadSimilarHidden(), similarBusy: false,
+    filters: { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false, cancel: 'all' },
     sync: { available: null, state: 'local', lastAt: '', busy: false, pushing: false, pushAgain: false },
     annual: null, annualYear: Number(nowMonthKST().slice(0, 4)),
     modal: null, importState: null,
@@ -435,7 +446,7 @@
       const list = r.transactions || [];
       const by = {}; months.forEach(m => { by[m] = { exp: 0, inc: 0 }; });
       for (const t of list) {
-        if (!t || t.canceled || t.type === 'transfer') continue;
+        if (!t || isTxCanceled(t) || t.type === 'transfer') continue;
         const m = dateKey(t.occurred_at).slice(0, 7);
         if (!by[m]) continue;
         if (t.type === 'expense') by[m].exp += num(t.amount);
@@ -591,7 +602,30 @@
     </div>`;
   }
 
+  /* 유사 결제처 "아니요(숨기기)" 로컬 기억 (S 초기화 때도 불리므로 키는 함수 안에서 직접 사용) */
+  function loadSimilarHidden() {
+    try {
+      const a = JSON.parse(localStorage.getItem('ledger.similarHidden.v1') || '[]');
+      return Array.isArray(a) ? a.map(String) : [];
+    } catch (e) { return []; }
+  }
+  function saveSimilarHidden() {
+    try { localStorage.setItem('ledger.similarHidden.v1', JSON.stringify(S.similarHidden || [])); } catch (e) { }
+  }
+
   function txRowHTML(t) {
+    const cx = isTxCanceled(t);
+    return `<button class="tx-row ${cx ? 'canceled' : ''}" data-act="edit-tx" data-id="${t.id}">${txRowInnerHTML(t)}</button>`;
+  }
+
+  // 선택 관리 모드: 체크박스 + 같은 내용(클릭 시 수정 모달 대신 체크 토글)
+  function txBulkRowHTML(t) {
+    const cx = isTxCanceled(t), sel = !!S.bulkSel[t.id];
+    return `<div class="tx-row bulk-row ${cx ? 'canceled' : ''} ${sel ? 'selected' : ''}" data-row-id="${t.id}">
+      <label class="bulk-check"><input type="checkbox" data-bulk-tx="${t.id}" ${sel ? 'checked' : ''} aria-label="${esc(t.merchant || '거래')} 선택"></label>${txRowInnerHTML(t)}</div>`;
+  }
+
+  function txRowInnerHTML(t) {
     const am = accMap(), cm = catMap();
     const a = am[t.account_id], b = am[t.to_account_id], c = cm[t.category_id];
     const isTransfer = t.type === 'transfer';
@@ -609,19 +643,18 @@
     if (t.memo) subParts.push(t.memo);
     const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
     const badges = [];
-    if (t.canceled) badges.push('<span class="mini-badge">취소</span>');
-    if (t.needs_review) badges.push('<span class="mini-badge review">확인 필요</span>');
+    const cx = isTxCanceled(t);
+    if (cx) badges.push('<span class="mini-badge">취소</span>');
+    if (t.needs_review && !cx) badges.push('<span class="mini-badge review">확인 필요</span>');
     if (t.is_date_shared) badges.push('<span class="mini-badge date">💙 데이트</span>');
     if (isTxExcluded(t.id)) badges.push('<span class="mini-badge">실적 제외</span>');
     if (t.installment_months > 1 && t.type === 'expense') badges.push(`<span class="mini-badge inst">${t.installment_months}개월</span>`);
-    return `<button class="tx-row ${t.canceled ? 'canceled' : ''}" data-act="edit-tx" data-id="${t.id}">
-      <span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
+    return `<span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
       <span class="tx-main">
         <span class="tx-name">${esc(name)} ${badges.join(' ')}</span>
         <span class="tx-sub">${esc(subParts.filter(Boolean).join(' · '))}</span>
       </span>
-      <span class="tx-amt ${t.type}">${sign}${won(t.amount)}</span>
-    </button>`;
+      <span class="tx-amt ${t.type}">${sign}${won(t.amount)}</span>`;
   }
 
   function instRowHTML(i) {
@@ -642,7 +675,7 @@
   }
 
   function computeStats() {
-    const active = S.tx.filter(t => !t.canceled);
+    const active = S.tx.filter(t => !isTxCanceled(t));
     const am = accMap();
     const live = S.accounts.filter(a => !a.archived);
     const liquid = live.filter(a => a.kind === 'bank' || a.kind === 'cash');
@@ -782,7 +815,7 @@
   }
   function computeCardPerf() {
     const cards = S.accounts.filter(a => a.kind === 'card' && !a.archived);
-    const expenses = S.tx.filter(t => !t.canceled && t.type === 'expense');
+    const expenses = S.tx.filter(t => !isTxCanceled(t) && t.type === 'expense');
     const rows = cards.map(a => {
       const list = expenses.filter(t => t.account_id === a.id);
       const perf = sum(list.filter(t => !isTxExcluded(t.id)).map(t => t.amount));
@@ -1085,7 +1118,7 @@
     let income = 0, expense = 0, txCount = 0;
     const catAmt = new Map(), merMap = new Map(), big = [];
     for (const t of (txs || [])) {
-      if (!t || t.canceled || t.type === 'transfer') continue;
+      if (!t || isTxCanceled(t) || t.type === 'transfer') continue;
       const dk = dateKey(t.occurred_at);
       if (dk.slice(0, 4) !== yStr) continue;
       txCount++;
@@ -1253,7 +1286,7 @@
   /* ═══════════════ dashboard ═══════════════ */
   function dashboardHTML() {
     const st = computeStats();
-    const recent = S.tx.filter(t => !t.canceled).slice(0, 6);
+    const recent = S.tx.filter(t => !isTxCanceled(t)).slice(0, 6);
     const maxWeek = Math.max(1, ...st.weekAmts);
     const maxDay = Math.max(1, ...st.dayAmts);
     const today = todayKST();
@@ -1353,6 +1386,8 @@
     const f = S.filters, q = String(f.q || '').trim().toLowerCase(), cm = catMap();
     const out = list.filter(t => {
       if (f.type !== 'all' && t.type !== f.type) return false;
+      if (f.cancel === 'exclude' && isTxCanceled(t)) return false;
+      if (f.cancel === 'only' && !isTxCanceled(t)) return false;
       if (f.account !== 'all' && t.account_id !== f.account && t.to_account_id !== f.account) return false;
       if (f.cat !== 'all') {
         if (f.cat === '_none') { if (t.category_id) return false; }
@@ -1376,12 +1411,296 @@
     return out;
   }
 
+  /* ═══════════════ 비슷한 결제처 모아보기 (표시·집계용 — DB 카테고리는 그대로) ═══════════════
+     classifyMerchantGroup(merchant, category) → { key, icon, name, label }
+     가맹점명 키워드 우선, 매칭 안 될 때만(또는 가맹점이 비었을 때) 카테고리명으로 보조 매핑. */
+  const MERCHANT_GROUPS = {
+    shop: { key: 'shop', icon: '🛒', name: '온라인쇼핑' },
+    fuel: { key: 'fuel', icon: '⛽', name: '주유소·차량' },
+    cafe: { key: 'cafe', icon: '☕', name: '카페·디저트' },
+    food: { key: 'food', icon: '🍽️', name: '식당·외식' },
+    mart: { key: 'mart', icon: '🏪', name: '편의점·마트' },
+    move: { key: 'move', icon: '🚇', name: '교통·이동' },
+    bill: { key: 'bill', icon: '📱', name: '구독·통신·공과금' },
+    med: { key: 'med', icon: '🏥', name: '병원·약국' },
+    etc: { key: 'etc', icon: '🏷', name: '기타' },
+  };
+  Object.values(MERCHANT_GROUPS).forEach(g => { g.label = g.icon + ' ' + g.name; });
+  // 검사 순서 중요: 편의점·마트(GS25·이마트24)를 온라인쇼핑·주유소보다 먼저, 식당·외식(쿠팡이츠·배달의민족)을 온라인쇼핑보다 먼저!
+  const MERCHANT_GROUP_RULES = [
+    { key: 'mart', keywords: ['GS25', 'CU', '세븐일레븐', '이마트24', '미니스톱', '이마트', '홈플러스', '롯데마트', '코스트코', '노브랜드', '다이소', '하나로마트', '트레이더스', '마트', '슈퍼'] },
+    { key: 'cafe', keywords: ['스타벅스', '메가커피', '메가MGC', '컴포즈', '빽다방', '이디야', '투썸', '폴바셋', '할리스', '공차', '파리바게뜨', '뚜레쥬르', '배스킨라빈스', '설빙', '던킨', '카페', '커피', '디저트', '베이커리'] },
+    { key: 'food', keywords: ['배달의민족', '우아한형제들', '쿠팡이츠', '요기요', '식당', '김밥', '국밥', '치킨', '피자', '버거', '맥도날드', '롯데리아', '버거킹', '써브웨이', '한솥', '분식', '초밥', '스시', '라멘', '고기', '갈비', '삼겹', '칼국수', '짬뽕', '짜장', '반점', '포차', '술집', '떡볶이', '족발', '보쌈', '냉면', '우동', '돈까스'] },
+    { key: 'fuel', keywords: ['GS칼텍스', 'SK에너지', '에쓰오일', 'S-OIL', '현대오일뱅크', '주유소', '알뜰주유소', '하이패스', '주차', '세차', '타이어', '정비', '오토오아시스', '충전소'] },
+    { key: 'move', keywords: ['카카오T', '티머니', '지하철', '버스', '코레일', 'KTX', 'SRT', '택시', '우버', '대리', '쏘카', '그린카', '고속', '항공'] },
+    { key: 'bill', keywords: ['넷플릭스', '유튜브', '스포티파이', '디즈니', '와우멤버십', '네이버플러스', 'SKT', 'KT', 'LGU', 'LG U+', '알뜰폰', '전기요금', '가스', '수도', '관리비', '보험', '통신'] },
+    { key: 'med', keywords: ['의원', '병원', '치과', '한의원', '약국', '안과', '피부과', '이비인후과', '내과', '정형외과'] },
+    { key: 'shop', keywords: ['쿠팡', '네이버페이', '스마트스토어', '11번가', 'G마켓', '지마켓', '옥션', 'SSG', '무신사', '올리브영', '마켓컬리', '컬리', '카카오쇼핑', '오늘의집', '당근', '알리', '테무', '에이블리', '지그재그'] },
+  ];
+  const CATEGORY_GROUP_FALLBACK = [
+    { key: 'cafe', re: /카페|커피|디저트|베이커리/ },
+    { key: 'food', re: /식비|외식|음식|식당|배달/ },
+    { key: 'fuel', re: /주유|차량|자동차|정비|세차|주차/ },
+    { key: 'move', re: /교통|이동/ },
+    { key: 'shop', re: /쇼핑/ },
+    { key: 'mart', re: /마트|편의점|생필품|잡화/ },
+    { key: 'bill', re: /통신|공과금|구독|관리비|보험|요금/ },
+    { key: 'med', re: /병원|의료|약국|건강/ },
+  ];
+  function textHasKeyword(text, kw) {
+    const k = String(kw).toLowerCase();
+    if (k === '대리' && /대리점|대리인/.test(text)) return false; // 'SKT 대리점'을 교통으로 오분류하지 않게
+    if (/^[a-z0-9+&-]+$/.test(k)) {
+      const re = new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
+      return re.test(text);
+    }
+    return text.includes(k);
+  }
+  function classifyMerchantGroup(merchant, category) {
+    const raw = String(merchant || '').trim();
+    const t = raw.toLowerCase().replace(/\s+/g, ' ');
+    if (t) {
+      for (const rule of MERCHANT_GROUP_RULES) {
+        for (const kw of rule.keywords) {
+          if (kw === '쿠팡' && t.includes('쿠팡이츠')) continue; // 쿠팡이츠는 식당·외식
+          if (textHasKeyword(t, kw)) return MERCHANT_GROUPS[rule.key];
+        }
+      }
+    }
+    const cat = typeof category === 'string' ? category : String((category && category.name) || '').trim();
+    if (cat) {
+      for (const fb of CATEGORY_GROUP_FALLBACK) if (fb.re.test(cat)) return MERCHANT_GROUPS[fb.key];
+    }
+    return MERCHANT_GROUPS.etc;
+  }
+
+  /* ═══════════════ 유사 결제처 브랜드 정규화 · 카테고리 자동 추천 ═══════════════ */
+  // `쿠팡_주 - 쿠팡` ↔ `쿠팡 - 쿠팡페이 주식회사` → 둘 다 '쿠팡'
+  function normalizeMerchantBrand(name) {
+    let s = String(name || '').trim().toLowerCase();
+    if (!s) return '';
+    s = s.replace(/주식회사|\(주\)|㈜|유한회사|\(유\)/g, ' ');
+    s = s.replace(/_주(?=$|[\s\-_]|[^가-힣a-z0-9])/g, ' ').replace(/_주/g, ' ');
+    const parts = s.split(/[\s\-–—\/|,\u00b7:()\[\]]+/).map(x => x.replace(/^_+|_+$/g, '')).filter(Boolean);
+    if (!parts.length) return '';
+    let tok = parts[0]; // 첫 조각 대표 브랜드, 뒤쪽은 법인명·지점명으로 간주
+    tok = tok.replace(/주식회사|㈜/g, '');
+    if (tok.length > 2 && /페이$/.test(tok)) tok = tok.replace(/페이$/, '');
+    tok = tok.replace(/(지점|본점|점)$/g, '');
+    tok = tok.replace(/^_+|_+$/g, '');
+    return tok;
+  }
+
+  const GROUP_CATEGORY_HINTS = {
+    shop: /쇼핑|온라인|인터넷|생활|잡화/,
+    fuel: /주유|차량|자동차|기름|세차/,
+    cafe: /카페|커피|디저트|베이커리/,
+    food: /식비|외식|음식|식당|배달/,
+    mart: /마트|편의점|생필품|생활|슈퍼/,
+    move: /교통|이동|버스|지하철|택시/,
+    bill: /통신|공과금|구독|관리비|보험|요금|공공/,
+    med: /병원|의료|약국|건강/,
+  };
+  // 가맹점 이름으로 사용자 카테고리 추천: ① 내 규칙 ② 이미 같은/유사 브랜드로 분류된 내 거래 ③ 키워드 그룹 → 카테고리명
+  function suggestCategory(merchant) {
+    const raw = String(merchant || '').trim();
+    if (!raw) return null;
+    const low = raw.toLowerCase();
+    const brand = normalizeMerchantBrand(raw);
+    for (const r of (S.rules || [])) {
+      const k = String(r.merchant_key || r.merchant || r.merchant_label || '').trim().toLowerCase();
+      if (!k) continue;
+      if (low === k || low.includes(k) || k.includes(low) || (brand && normalizeMerchantBrand(k) === brand)) {
+        const c = S.cats.find(x => x.id === r.category_id);
+        if (c) return c;
+      }
+    }
+    const tally = new Map();
+    for (const t of (S.tx || [])) {
+      if (!t || !t.category_id || t.type === 'transfer') continue;
+      const tm = String(t.merchant || '').trim().toLowerCase();
+      if (!tm) continue;
+      let w = 0;
+      if (tm === low) w = 3;
+      else if (brand && normalizeMerchantBrand(t.merchant) === brand) w = 2;
+      else if (low.length >= 2 && (tm.includes(low) || low.includes(tm))) w = 1;
+      if (!w) continue;
+      tally.set(t.category_id, (tally.get(t.category_id) || 0) + w);
+    }
+    if (tally.size) {
+      const best = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0];
+      const c = S.cats.find(x => x.id === best[0]);
+      if (c) return c;
+    }
+    const g = classifyMerchantGroup(raw, null);
+    const hint = GROUP_CATEGORY_HINTS[g.key];
+    if (hint) {
+      const c = S.cats.find(x => x.kind !== 'income' && hint.test(String(x.name || '').toLowerCase()));
+      if (c) return c;
+    }
+    return null;
+  }
+  function suggestChipHTML(merchant) {
+    const c = suggestCategory(merchant);
+    if (!c) return '';
+    return `<button type="button" class="suggest-chip" data-act="tx-suggest" data-cat="${esc(c.id)}">추천: ${esc(c.name)}</button>`;
+  }
+
+  // 유사 결제처(서로 다른 2곳 이상의 이름이 같은 브랜드로 묶이고, 미분류·다른 카테고리가 섞일 때만)
+  function detectSimilarMerchants(list) {
+    const cm = catMap();
+    const byBrand = new Map();
+    for (const t of (list || [])) {
+      const brand = normalizeMerchantBrand(t.merchant);
+      if (!brand || brand.length < 2) continue;
+      let g = byBrand.get(brand); if (!g) { g = { brand, items: [] }; byBrand.set(brand, g); }
+      g.items.push(t);
+    }
+    const out = [];
+    for (const g of byBrand.values()) {
+      if ((S.similarHidden || []).includes(g.brand)) continue;
+      const names = Array.from(new Set(g.items.map(t => String(t.merchant || '').trim()).filter(Boolean)));
+      const variants = names.filter(n => n.toLowerCase() !== g.brand);
+      if (variants.length < 2) continue;
+      const vItems = g.items.filter(t => String(t.merchant || '').trim().toLowerCase() !== g.brand);
+      const catSet = new Set(vItems.map(t => t.category_id || ''));
+      if (!catSet.has('') && catSet.size < 2) continue; // 미분류도 없고 카테고리도 하나로 같으면 건너뜀
+      const tally = new Map();
+      for (const t of vItems) {
+        if (!t.category_id) continue;
+        const o = tally.get(t.category_id) || { id: t.category_id, n: 0, amt: 0 };
+        o.n++; o.amt += num(t.amount); tally.set(t.category_id, o);
+      }
+      const top = Array.from(tally.values()).sort((a, b) => b.n - a.n || b.amt - a.amt)[0];
+      let targetCat = top ? cm[top.id] || null : null;
+      if (targetCat && targetCat.kind === 'income') targetCat = null;
+      const items = variants.map(name => {
+        const sub = vItems.filter(t => String(t.merchant || '').trim() === name);
+        const catId = (sub.find(t => t.category_id) || {}).category_id || null;
+        const c = catId ? cm[catId] : null;
+        return { name, category_id: catId, categoryName: c ? c.name : '미분류', count: sub.length, amount: sum(sub.map(t => num(t.amount))) };
+      });
+      out.push({ brand: g.brand, count: variants.length, variants: items, targetCat, items: vItems });
+    }
+    return out.sort((a, b) => b.count - a.count || b.items.length - a.items.length);
+  }
+  function similarGroupFor(brand, scope) {
+    const list = scope === 'review' ? S.review : S.tx;
+    return detectSimilarMerchants(list).find(g => g.brand === brand) || null;
+  }
+  function similarBannerHTML(list, scope) {
+    const groups = detectSimilarMerchants(list);
+    if (!groups.length) return '';
+    return `<div class="similar-list" id="similar-list-${scope}">${groups.slice(0, 2).map(g => `<button type="button" class="similar-btn" data-act="similar-open" data-brand="${esc(g.brand)}" data-scope="${scope}">
+      <span class="similar-ico">🔎</span>
+      <span class="similar-txt"><b>"${esc(g.brand)}" 비슷한 결제처 ${g.count}곳 발견</b> · 같은 곳인가요?</span>
+      <span class="similar-go">확인 ›</span>
+    </button>`).join('')}</div>`;
+  }
+  function similarModalHTML(m) {
+    const g = similarGroupFor(m.brand, m.scope);
+    if (!g) return '';
+    const target = g.targetCat || suggestCategory(m.brand);
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="비슷한 결제처 확인" style="max-width:420px">
+        <div class="modal-head"><h3 class="modal-title">"${esc(g.brand)}" 비슷한 결제처 ${g.count}곳 발견</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body">
+          <p class="modal-sub">같은 가게라면 카테고리를 하나로 통일해요. 이름만 조금 다를 뿐 같은 브랜드예요.</p>
+          <div class="similar-items">${g.variants.map(v => `<div class="similar-item"><b>${esc(v.name)}</b><span class="similar-item-meta"><span class="mini-badge ${v.category_id ? '' : 'review'}">${esc(v.categoryName)}</span> ${v.count}건 · ${won(v.amount)}</span></div>`).join('')}</div>
+          <label class="check" style="margin:12px 0 4px"><input type="checkbox" id="similar-add-rule"> 앞으로도 자동 분류 규칙에 추가</label>
+          <div class="modal-foot" style="margin-top:12px">
+            <button class="btn" data-act="similar-hide">아니요(숨기기)</button>
+            <span class="spacer"></span>
+            <button class="btn btn-primary" data-act="similar-unify" ${target ? '' : 'disabled'}>${target ? `같은 곳 · '${esc(target.name)}'으로 통일` : '같은 곳으로 통일'}</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /* ═══════════════ 체크박스 일괄 관리 액션바 ═══════════════ */
+  function bulkSelectableList(scope) {
+    if (scope === 'rv') return S.review || [];
+    let filtered = applyFilters(S.tx);
+    if (S.txView === 'merchant') filtered = filtered.filter(t => !isTxCanceled(t) && t.type === 'expense');
+    return filtered;
+  }
+  function bulkAllSelected(scope) {
+    const list = bulkSelectableList(scope);
+    const sel = scope === 'rv' ? S.rvBulkSel : S.bulkSel;
+    return list.length > 0 && list.every(t => sel[t.id]);
+  }
+  function bulkBarHTML(scope) {
+    const isRv = scope === 'rv';
+    const on = isRv ? S.rvBulkMode : S.bulkMode;
+    const sel = isRv ? S.rvBulkSel : S.bulkSel;
+    if (!on) return '';
+    const ids = Object.keys(sel).filter(id => sel[id]);
+    if (!ids.length) return '';
+    const list = isRv ? S.review : S.tx;
+    const chosen = list.filter(t => sel[t.id]);
+    if (!chosen.length) return '';
+    const tally = new Map();
+    for (const t of chosen) { const c = suggestCategory(t.merchant); if (c) tally.set(c.id, (tally.get(c.id) || 0) + 1); }
+    const rec = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0];
+    const recCat = rec ? S.cats.find(c => c.id === rec[0]) : null;
+    const p = isRv ? 'rv' : 'tx';
+    const opts = `<option value="">카테고리 선택</option>`
+      + (recCat ? `<option value="${esc(recCat.id)}" selected>추천: ${esc(recCat.name)}</option>` : '')
+      + S.cats.filter(c => !recCat || c.id !== recCat.id).map(c => `<option value="${esc(c.id)}">${esc((c.icon ? c.icon + ' ' : '') + c.name)}${c.kind === 'income' ? ' (수입)' : ''}</option>`).join('');
+    return `<div class="bulk-bar" id="bulk-bar" role="region" aria-label="선택 일괄 관리">
+      <div class="bulk-bar-top">
+        <b class="bulk-count">${chosen.length}건 선택</b>
+        ${recCat ? `<span class="suggest-chip static">추천: ${esc(recCat.name)}</span>` : ''}
+        <button class="btn btn-sm btn-ghost bulk-clear" data-act="${p}-bulk-clear">해제</button>
+      </div>
+      <div class="bulk-bar-row">
+        <select class="select bulk-cat" id="bulk-cat" aria-label="일괄 적용 카테고리">${opts}</select>
+        <button class="btn btn-primary btn-sm" data-act="${p}-bulk-apply" ${S.bulkBusy ? 'disabled' : ''}>카테고리 일괄 적용</button>
+        <button class="btn btn-sm btn-danger" data-act="${p}-bulk-cancel" ${S.bulkBusy ? 'disabled' : ''}>취소 처리</button>
+      </div>
+    </div>`;
+  }
+  async function bulkApply(scope, mode) {
+    if (S.bulkBusy) return;
+    const isRv = scope === 'rv';
+    const sel = isRv ? S.rvBulkSel : S.bulkSel;
+    const list = isRv ? S.review : S.tx;
+    const chosen = list.filter(t => sel[t.id]);
+    if (!chosen.length) return;
+    let catId = null, cat = null;
+    if (mode === 'category') {
+      const el = $('#bulk-cat'); catId = el ? el.value : '';
+      if (!catId) { toast('카테고리를 선택해 주세요', true); return; }
+      cat = S.cats.find(c => c.id === catId);
+    }
+    S.bulkBusy = true; render();
+    let ok = 0, fail = 0;
+    try {
+      for (const t of chosen) {
+        try {
+          // 기존 확인함 개별 분류·취소 토글과 같은 RPC/파라미터(ledger_tx_update, p_tx 패치)
+          const patch = mode === 'category' ? { category_id: catId, needs_review: false } : { canceled: true, needs_review: false };
+          const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: patch });
+          if (r && r.ok) { Object.assign(t, patch); ok++; } else fail++;
+        } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+      }
+    } finally { S.bulkBusy = false; }
+    if (isRv) S.rvBulkSel = {}; else S.bulkSel = {};
+    try { await loadAll(); } catch (e) { handleErr(e); }
+    const msg = mode === 'category' ? `${ok}건에 '${cat ? cat.name : '카테고리'}' 적용했어요` : `${ok}건을 취소로 처리했어요`;
+    toast(fail ? `${msg} · ${fail}건 실패` : msg, fail > 0);
+    render();
+  }
+
   function txResultsHTML() {
+    if (S.txView === 'merchant') return merchantGroupsHTML();
+    const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
     const filtered = applyFilters(S.tx);
     const f = S.filters;
-    const exp = sum(filtered.filter(t => !t.canceled && t.type === 'expense').map(t => t.amount));
-    const inc = sum(filtered.filter(t => !t.canceled && t.type === 'income').map(t => t.amount));
-    const canceledN = filtered.filter(t => t.canceled).length;
+    const exp = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'expense').map(t => t.amount));
+    const inc = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'income').map(t => t.amount));
+    const canceledN = filtered.filter(t => isTxCanceled(t)).length;
     const summary = `<div class="tx-summary" id="tx-summary">
       <span>조건 <b class="num">${filtered.length}</b>건 / 전체 <b class="num">${S.tx.length}</b>건</span>
       <span>지출 <b class="num">${won(exp)}</b> · 수입 <b class="num">${won(inc)}</b>${canceledN ? ` · 취소 ${canceledN}건` : ''}</span>
@@ -1390,21 +1709,84 @@
     if (!filtered.length) return summary + `<div class="card">${emptyHTML('조건에 맞는 거래가 없어요', S.tx.length ? '필터를 바꿔 보세요.' : '거래를 추가하거나 명세서를 가져와 보세요.')}</div>`;
     const s = f.sort || 'new';
     if (s === 'amount_desc' || s === 'amount_asc') {
-      return summary + `<div class="tx-group" data-sorted="amount">${filtered.map(txRowHTML).join('')}</div>`;
+      return summary + `<div class="tx-group" data-sorted="amount">${filtered.map(rowFn).join('')}</div>`;
     }
     const groups = {};
     for (const t of filtered) { const ds = dateKey(t.occurred_at); (groups[ds] = groups[ds] || []).push(t); }
     const keys = Object.keys(groups).sort((a, b) => s === 'old' ? a.localeCompare(b) : b.localeCompare(a));
     return summary + keys.map(ds => {
       const rows = groups[ds].slice().sort((a, b) => s === 'old' ? String(a.occurred_at).localeCompare(String(b.occurred_at)) : String(b.occurred_at).localeCompare(String(a.occurred_at)));
-      const dayExp = sum(rows.filter(t => !t.canceled && t.type === 'expense').map(t => t.amount));
+      const dayExp = sum(rows.filter(t => !isTxCanceled(t) && t.type === 'expense').map(t => t.amount));
       return `<div class="tx-date-head"><span>${niceDate(ds)}</span><span class="sum">${dayExp ? '지출 ' + won(dayExp) : ''}</span></div>
-        <div class="tx-group">${rows.map(txRowHTML).join('')}</div>`;
+        <div class="tx-group">${rows.map(rowFn).join('')}</div>`;
     }).join('');
   }
 
+  function fmtPct(p) { return String(Math.round(p * 10) / 10); }
+
+  function merchantGroupsHTML() {
+    const filtered = applyFilters(S.tx);
+    const expTx = filtered.filter(t => !isTxCanceled(t) && t.type === 'expense');
+    const total = sum(expTx.map(t => num(t.amount)));
+    const cm = catMap();
+    const map = new Map();
+    for (const t of expTx) {
+      const g = classifyMerchantGroup(t.merchant, cm[t.category_id] || null);
+      let o = map.get(g.key);
+      if (!o) { o = { g, list: [], total: 0 }; map.set(g.key, o); }
+      o.list.push(t); o.total += num(t.amount);
+    }
+    const groups = Array.from(map.values()).sort((a, b) => b.total - a.total || b.list.length - a.list.length);
+    const summary = `<div class="tx-summary" id="tx-summary">
+      <span>지출 <b class="num">${expTx.length}</b>건 · 합계 <b class="num">${won(total)}</b></span>
+      <span>결제처 그룹 <b class="num">${groups.length}</b>개</span>
+      <span class="tx-summary-sort">취소·이체 제외 · ${esc(monthLabel(S.month))}</span>
+    </div>`;
+    if (!expTx.length) return summary + `<div class="card">${emptyHTML('모아볼 지출이 없어요', S.tx.length ? '이 달에 취소·이체를 뺀 지출 거래가 없어요. 필터를 바꿔 보세요.' : '거래를 추가하거나 명세서를 가져와 보세요.')}</div>`;
+    const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
+    return summary + `<div class="mg-list">${groups.map(o => merchantGroupHTML(o, total, rowFn)).join('')}</div>`;
+  }
+
+  function merchantGroupHTML(o, total, rowFn) {
+    const g = o.g;
+    const pct = total > 0 ? o.total / total * 100 : 0;
+    const open = !!S.mExpand[g.key];
+    const rows = o.list.slice().sort((a, b) => String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')));
+    const byMerchant = new Map();
+    for (const t of o.list) {
+      const nm = String(t.merchant || '').trim() || '(가맹점 없음)';
+      let c = byMerchant.get(nm); if (!c) { c = { name: nm, n: 0, amt: 0 }; byMerchant.set(nm, c); }
+      c.n++; c.amt += num(t.amount);
+    }
+    const chips = Array.from(byMerchant.values()).sort((a, b) => b.amt - a.amt || b.n - a.n).slice(0, 5);
+    return `<section class="mg-card ${open ? 'open' : ''}" data-group="${g.key}">
+      <button class="mg-head" data-act="mg-toggle" data-key="${g.key}" aria-expanded="${open}">
+        <span class="mg-ico">${g.icon}</span>
+        <span class="mg-main">
+          <span class="mg-top"><b class="mg-name">${esc(g.name)}</b><span class="mg-count">${o.list.length}건</span><span class="mg-meta">비중 ${fmtPct(pct)}%</span></span>
+          <span class="mg-bar"><span style="width:${Math.max(2, Math.min(100, Math.round(pct)))}%"></span></span>
+        </span>
+        <span class="mg-amt num">${won(o.total)}</span>
+        <span class="mg-caret" aria-hidden="true">${open ? '▴' : '▾'}</span>
+      </button>
+      ${open ? `<div class="mg-detail">
+        <div class="mg-chips" aria-label="상위 세부 결제처">${chips.map(c => `<span class="mg-chip"><b>${esc(c.name)}</b> ${c.n}건 · ${won(c.amt)}</span>`).join('')}</div>
+        <div class="mg-txs">${rows.map(rowFn || txRowHTML).join('')}</div>
+      </div>` : ''}
+    </section>`;
+  }
+
+  function cancelFixBannerHTML() {
+    const pending = S.tx.filter(t => !t.canceled && isTxCanceled(t)); // 메모엔 취소일이 있는데 DB엔 아직 미취소
+    if (!pending.length) return '';
+    return `<div class="cancel-fix-banner" id="cancel-fix-banner" role="status">
+      <button class="btn btn-primary cfb-btn" data-act="cancel-fix-run" ${S.cancelFixBusy ? 'disabled' : ''}>${S.cancelFixBusy ? 'DB에 반영하는 중…' : `취소일 메모 ${pending.length}건 발견 · DB에 취소 반영`}</button>
+      <span class="cfb-sub">메모에 취소일이 있는데 DB에는 취소로 저장되지 않았어요. 지금 집계에는 이미 취소로 빠져 있어요.</span>
+    </div>`;
+  }
+
   function txHTML() {
-    const activeAll = S.tx.filter(t => !t.canceled);
+    const activeAll = S.tx.filter(t => !isTxCanceled(t));
     const monthExpense = sum(activeAll.filter(t => t.type === 'expense').map(t => t.amount));
     const monthIncome = sum(activeAll.filter(t => t.type === 'income').map(t => t.amount));
     const live = S.accounts.filter(a => !a.archived);
@@ -1413,6 +1795,16 @@
     <div class="page-head">
       <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}</div></div>
       <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-sm" data-act="csv-open">📤 CSV 내보내기</button><button class="btn btn-sm" data-act="tpl-list">🔁 고정 템플릿</button><button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래 추가</button></div>
+    </div>
+    ${cancelFixBannerHTML()}
+    ${similarBannerHTML(S.tx, 'tx')}
+    <div class="tx-tools">
+      <div class="seg tx-view-switch" role="tablist" aria-label="거래 보기 방식">
+        <button class="${(S.txView || 'list') === 'list' ? 'on' : ''}" data-act="tx-view" data-val="list" role="tab" aria-selected="${(S.txView || 'list') === 'list'}">목록 보기</button>
+        <button class="${S.txView === 'merchant' ? 'on' : ''}" data-act="tx-view" data-val="merchant" role="tab" aria-selected="${S.txView === 'merchant'}">결제처별 모아보기</button>
+      </div>
+      <button class="btn btn-sm ${S.bulkMode ? 'btn-primary' : ''}" data-act="tx-bulk-toggle">${S.bulkMode ? '선택 관리 종료' : '선택 관리'}</button>
+      ${S.bulkMode ? `<button class="btn btn-sm" data-act="tx-bulk-select-all">${bulkAllSelected('tx') ? '전체 해제' : '현재 목록 전체 선택'}</button>` : ''}
     </div>
     <div class="filters">
       <div class="seg">
@@ -1427,6 +1819,11 @@
         <option value="_none" ${f.cat === '_none' ? 'selected' : ''}>미분류</option>
         ${S.cats.map(c => `<option value="${c.id}" ${f.cat === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`).join('')}
       </select>
+      <select class="select" data-change="f-cancel" aria-label="취소건 선택">
+        <option value="all" ${(f.cancel || 'all') === 'all' ? 'selected' : ''}>취소건: 전체</option>
+        <option value="exclude" ${f.cancel === 'exclude' ? 'selected' : ''}>취소 제외</option>
+        <option value="only" ${f.cancel === 'only' ? 'selected' : ''}>취소만</option>
+      </select>
       <select class="select" data-change="f-sort" aria-label="정렬">
         ${Object.keys(SORT_LABEL).map(k => `<option value="${k}" ${(f.sort || 'new') === k ? 'selected' : ''}>${SORT_LABEL[k]}</option>`).join('')}
       </select>
@@ -1434,7 +1831,7 @@
       <label class="check filter-check"><input type="checkbox" data-change="f-excluded" ${f.excluded ? 'checked' : ''}> 실적 제외만</label>
       <button class="btn btn-sm" data-act="tx-filter-reset">↺ 필터 초기화</button>
     </div>
-    <div id="tx-results">${txResultsHTML()}</div>`;
+    <div id="tx-results">${txResultsHTML()}</div>${bulkBarHTML('tx')}`;
   }
 
   /* ═══════════════ assets ═══════════════ */
@@ -1511,10 +1908,13 @@
     const amount = num(t.amount);
     return `<div class="review-card" data-review-id="${t.id}">
       <div class="review-top">
-        <div class="review-title">${esc(t.merchant || '(가맹점 미확인)')} <span class="mini-badge">${TYPE_LABEL[t.type] || t.type}</span>${t.is_date_shared ? '<span class="mini-badge date">💙 데이트</span>' : ''}${amount <= 0 ? '<span class="mini-badge review">금액 확인</span>' : ''}${!t.account_id ? '<span class="mini-badge review">계좌 확인</span>' : ''}</div>
+        ${S.rvBulkMode ? `<label class="bulk-check"><input type="checkbox" data-bulk-rv="${t.id}" ${S.rvBulkSel[t.id] ? 'checked' : ''} aria-label="${esc(t.merchant || '알림')} 선택"></label>` : ''}
+        <div class="review-title">${esc(t.merchant || '(가맹점 미확인)')} <span class="mini-badge">${TYPE_LABEL[t.type] || t.type}</span>${isTxCanceled(t) ? '<span class="mini-badge">취소</span>' : ''}${t.is_date_shared ? '<span class="mini-badge date">💙 데이트</span>' : ''}${amount <= 0 ? '<span class="mini-badge review">금액 확인</span>' : ''}${!t.account_id ? '<span class="mini-badge review">계좌 확인</span>' : ''}</div>
         <div class="review-date">${niceDate(dateKey(t.occurred_at))} ${timeKST(t.occurred_at)}</div>
       </div>
       ${t.raw_text ? `<pre class="review-raw">${esc(t.raw_text)}</pre>` : ''}
+      ${t.memo ? `<p class="hint review-memo">메모: ${esc(t.memo)}</p>` : ''}
+      ${(() => { const sg = suggestCategory(t.merchant); return sg ? `<div class="review-suggest"><button type="button" class="suggest-chip" data-act="rev-suggest" data-id="${t.id}" data-cat="${esc(sg.id)}">추천: ${esc(sg.name)} · 탭해서 선택</button></div>` : ''; })()}
       <div class="review-grid">
         <div><label>카테고리</label><select class="select" id="rev-cat-${t.id}"><option value="">선택 안 함</option>${catOpts}</select></div>
         <div><label>계좌·카드</label><select class="select" id="rev-acc-${t.id}"><option value="">계좌 선택</option>${accOpts}</select></div>
@@ -1535,12 +1935,18 @@
   }
 
   function reviewHTML() {
+    const allSel = bulkAllSelected('rv');
     return `
     <div class="page-head">
       <div><div class="page-title">알림 확인함</div><div class="page-sub">자동으로 들어온 알림·명세서 중 확인이 필요한 내역 ${S.review.length}건</div></div>
-      <div class="head-actions"><button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button></div>
+      <div class="head-actions">
+        ${S.review.length ? `<button class="btn btn-sm ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
+        ${S.rvBulkMode && S.review.length ? `<button class="btn btn-sm" data-act="rv-bulk-select-all">${allSel ? '전체 해제' : '전체 선택'}</button>` : ''}
+        <button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button>
+      </div>
     </div>
-    ${S.review.length ? S.review.map(reviewCardHTML).join('') : `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`}`;
+    ${similarBannerHTML(S.review, 'review')}
+    ${S.review.length ? S.review.map(reviewCardHTML).join('') : `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`}${bulkBarHTML('rv')}`;
   }
 
   /* ═══════════════ settings ═══════════════ */
@@ -1651,10 +2057,28 @@
     else if (m.type === 'tplList') html = tplListModalHTML();
     else if (m.type === 'csv') html = csvModalHTML();
     else if (m.type === 'annual') html = annualModalHTML();
+    else if (m.type === 'exit') html = exitModalHTML();
+    else if (m.type === 'similar') html = similarModalHTML(m);
     root.innerHTML = html;
     document.body.style.overflow = 'hidden';
     if (m.type === 'tx') syncTxFields();
     if (m.type === 'acc') syncAccFields();
+  }
+
+  function exitModalHTML() {
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="exit-modal-title" style="max-width:340px">
+        <div class="modal-body" style="padding:28px 22px 20px;text-align:center">
+          <div style="width:56px;height:56px;border-radius:18px;background:var(--blue-weak);display:flex;align-items:center;justify-content:center;font-size:28px;margin:0 auto 14px">💰</div>
+          <h3 id="exit-modal-title" class="modal-title" style="margin-bottom:6px">가계부를 종료할까요?</h3>
+          <p style="font-size:13px;color:var(--sub);margin-bottom:20px">언제든 다시 열면 그대로 이어서 쓸 수 있어요.</p>
+          <div style="display:flex;gap:8px">
+            <button class="btn" data-act="exit-cancel" style="flex:1">취소</button>
+            <button class="btn btn-primary" data-act="exit-confirm" style="flex:1">종료</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
   }
 
   function txModalHTML(m) {
@@ -1681,7 +2105,7 @@
             <div class="field"><label>금액(원)</label><input class="input num" id="tx-amount" type="number" inputmode="numeric" min="0" placeholder="0" value="${t.amount != null ? Math.round(num(t.amount)) : ''}"></div>
           </div>
           <div class="field"><label>가맹점·내용</label><input class="input" id="tx-merchant" placeholder="예: 스타벅스" value="${esc(t.merchant || '')}"></div>
-          <div class="field" id="tx-cat-row"><label>카테고리</label><select class="select" id="tx-cat">${allCatOpts}</select></div>
+          <div class="field" id="tx-cat-row"><label>카테고리</label><select class="select" id="tx-cat">${allCatOpts}</select><div class="suggest-row" id="tx-suggest-slot">${suggestChipHTML(t.merchant)}</div></div>
           <div class="field-row">
             <div class="field"><label id="tx-acc-label">계좌·카드</label><select class="select" id="tx-acc">${accOpts(defaultAcc)}</select></div>
             <div class="field" id="tx-to-row"><label>받는 계좌</label><select class="select" id="tx-to">${accOpts(t.to_account_id || '')}</select></div>
@@ -1691,7 +2115,7 @@
             <div class="field" id="tx-months-row"><label>할부 개월</label><select class="select" id="tx-months">${monthsList.map(n => `<option value="${n}" ${Number(t.installment_months || 1) === n ? 'selected' : ''}>${n === 1 ? '일시불' : n + '개월'}</option>`).join('')}</select></div>
           </div>
           <div class="field"><label>메모</label><input class="input" id="tx-memo" placeholder="메모 (선택)" value="${esc(t.memo || '')}"></div>
-          ${isEdit ? `<label class="check" style="margin-top:2px"><input type="checkbox" id="tx-canceled" ${t.canceled ? 'checked' : ''}> 취소된 거래로 표시</label>` : ''}
+          ${isEdit ? `<label class="check" style="margin-top:2px"><input type="checkbox" id="tx-canceled" ${isTxCanceled(t) ? 'checked' : ''}> 취소된 거래로 표시</label>` : ''}
           ${isEdit && type === 'expense' ? `<label class="check" style="margin-top:10px;flex-wrap:wrap"><input type="checkbox" id="tx-exclude" ${isTxExcluded(t.id) ? 'checked' : ''}> 카드 실적에서 제외 <span class="hint-inline">(이 기기 저장 · 결제 예정액은 포함)</span></label>` : ''}
           <div class="modal-foot">
             ${isEdit ? `<button class="btn btn-danger" data-act="tx-delete" data-id="${t.id}">삭제</button>` : ''}
@@ -1858,6 +2282,8 @@
     fParts.push(f.account === 'all' ? '전체 계좌' : ((am[f.account] || {}).name || '계좌'));
     fParts.push(f.cat === 'all' ? '전체 카테고리' : (f.cat === '_none' ? '미분류' : ((cm[f.cat] || {}).name || '카테고리')));
     if (f.excluded) fParts.push('실적 제외만');
+    if (f.cancel === 'exclude') fParts.push('취소 제외');
+    if (f.cancel === 'only') fParts.push('취소만');
     if ((f.sort || 'new') !== 'new') fParts.push('정렬 ' + SORT_LABEL[f.sort || 'new']);
     if (String(f.q || '').trim()) fParts.push(`검색 "${String(f.q).trim()}"`);
     return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="CSV 내보내기" style="max-width:460px">
@@ -1967,7 +2393,7 @@
       let accTxt = a ? a.name : '';
       if (isTransfer) accTxt = [a ? a.name : '', b ? b.name : ''].filter(Boolean).join(' → ');
       const catTxt = isTransfer ? '' : (c ? c.name : '미분류');
-      return [dt, TYPE_LABEL[t.type] || t.type, t.merchant || (isTransfer ? '이체' : ''), catTxt, accTxt, num(t.amount), t.memo || '', t.canceled ? 'Y' : '', t.is_date_shared ? 'Y' : '', isTxExcluded(t.id) ? 'Y' : ''];
+      return [dt, TYPE_LABEL[t.type] || t.type, t.merchant || (isTransfer ? '이체' : ''), catTxt, accTxt, num(t.amount), t.memo || '', isTxCanceled(t) ? 'Y' : '', t.is_date_shared ? 'Y' : '', isTxExcluded(t.id) ? 'Y' : ''];
     });
     return '\uFEFF' + [head].concat(rows).map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
   }
@@ -2056,8 +2482,35 @@
       case 'month-next': S.month = addMonth(S.month, 1); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'month-now': S.month = nowMonthKST(); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'set-filter': S.filters[el.dataset.key] = el.dataset.val; render(); break;
+      case 'tx-view': S.txView = el.dataset.val === 'merchant' ? 'merchant' : 'list'; render(); break;
+      case 'mg-toggle': {
+        const k = el.dataset.key;
+        if (S.mExpand[k]) delete S.mExpand[k]; else S.mExpand[k] = true;
+        const box = $('#tx-results'); if (box) box.innerHTML = txResultsHTML(); else render();
+        break;
+      }
+      case 'cancel-fix-run': {
+        if (S.cancelFixBusy) break;
+        const targets = S.tx.filter(t => !t.canceled && isTxCanceled(t));
+        if (!targets.length) { toast('반영할 거래가 없어요'); render(); break; }
+        S.cancelFixBusy = true; render();
+        let ok = 0, fail = 0;
+        try {
+          for (const t of targets) {
+            try {
+              // 기존 '취소된 거래로 표시' 토글과 같은 RPC·파라미터(p_tx.canceled)
+              const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { canceled: true, needs_review: false } });
+              if (r && r.ok) { t.canceled = true; ok++; } else fail++;
+            } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+          }
+        } finally { S.cancelFixBusy = false; }
+        try { await loadAll(); } catch (e) { handleErr(e); }
+        toast(fail ? `${ok}건 취소 반영 · ${fail}건 실패` : `${ok}건을 취소로 반영했어요`, fail > 0);
+        render();
+        break;
+      }
       case 'tx-filter-reset':
-        S.filters = { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false };
+        S.filters = { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false, cancel: 'all' };
         render(); break;
       case 'cat-budget-save': {
         const name = el.dataset.name;
@@ -2096,6 +2549,79 @@
         break;
       }
       case 'modal-close': closeModal(); break;
+      case 'exit-cancel': closeModal(); break;
+      case 'exit-confirm': exitApp(); break;
+      case 'tx-suggest': case 'rev-suggest': {
+        const cat = el.dataset.cat || '';
+        const selId = el.dataset.act === 'rev-suggest' ? ('#rev-cat-' + el.dataset.id) : '#tx-cat';
+        const sel = $(selId);
+        if (sel && cat) { sel.value = cat; toast('추천 카테고리를 선택했어요'); }
+        break;
+      }
+      case 'tx-bulk-toggle': S.bulkMode = !S.bulkMode; S.bulkSel = {}; render(); break;
+      case 'tx-bulk-select-all': {
+        const list = bulkSelectableList('tx');
+        if (bulkAllSelected('tx')) list.forEach(t => delete S.bulkSel[t.id]);
+        else list.forEach(t => { S.bulkSel[t.id] = true; });
+        render(); break;
+      }
+      case 'tx-bulk-clear': S.bulkSel = {}; render(); break;
+      case 'tx-bulk-apply': await bulkApply('tx', 'category'); break;
+      case 'tx-bulk-cancel': await bulkApply('tx', 'cancel'); break;
+      case 'rv-bulk-toggle': S.rvBulkMode = !S.rvBulkMode; S.rvBulkSel = {}; render(); break;
+      case 'rv-bulk-select-all': {
+        const list = S.review || [];
+        if (bulkAllSelected('rv')) list.forEach(t => delete S.rvBulkSel[t.id]);
+        else list.forEach(t => { S.rvBulkSel[t.id] = true; });
+        render(); break;
+      }
+      case 'rv-bulk-clear': S.rvBulkSel = {}; render(); break;
+      case 'rv-bulk-apply': await bulkApply('rv', 'category'); break;
+      case 'rv-bulk-cancel': await bulkApply('rv', 'cancel'); break;
+      case 'similar-open': {
+        const scope = el.dataset.scope === 'review' ? 'review' : 'tx';
+        if (similarGroupFor(el.dataset.brand, scope)) openModal({ type: 'similar', brand: el.dataset.brand, scope });
+        break;
+      }
+      case 'similar-hide': {
+        const m = S.modal;
+        if (m && m.type === 'similar' && m.brand && !(S.similarHidden || []).includes(m.brand)) {
+          S.similarHidden = (S.similarHidden || []).concat(m.brand);
+          saveSimilarHidden();
+        }
+        closeModal(); render(); toast('이 브랜드는 다시 알리지 않을게요');
+        break;
+      }
+      case 'similar-unify': {
+        const m = S.modal;
+        if (!m || m.type !== 'similar' || S.similarBusy) break;
+        const g = similarGroupFor(m.brand, m.scope);
+        const cat = g ? (g.targetCat || suggestCategory(m.brand)) : null;
+        if (!g || !cat) { closeModal(); break; }
+        const addRule = !!($('#similar-add-rule') && $('#similar-add-rule').checked);
+        S.similarBusy = true;
+        let ok = 0, fail = 0;
+        try {
+          for (const t of g.items) {
+            if ((t.category_id || '') === cat.id) continue;
+            try {
+              const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: cat.id, needs_review: false } });
+              if (r && r.ok) { t.category_id = cat.id; t.needs_review = false; ok++; } else fail++;
+            } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+          }
+          if (addRule) {
+            for (const v of g.variants) {
+              try { await rpc('ledger_rule_save', { p_token: S.token, p_merchant: v.name, p_category_id: cat.id }); }
+              catch (e) { if (e instanceof AuthError) throw e; }
+            }
+          }
+        } finally { S.similarBusy = false; }
+        closeModal();
+        try { await loadAll(); } catch (e) { handleErr(e); }
+        toast(fail ? `${ok}건을 '${cat.name}'으로 통일 · ${fail}건 실패` : `${ok}건을 '${cat.name}'으로 통일했어요`, fail > 0);
+        render();
+        break;
+      }
       case 'tx-save': acting = true; try { await saveTx(el.dataset.id || null); } finally { acting = false; } break;
       case 'tx-delete': {
         if (!confirm('이 거래를 삭제할까요?')) break;
@@ -2368,6 +2894,16 @@
   });
 
   document.addEventListener('change', async ev => {
+    const txCb = ev.target.closest && ev.target.closest('[data-bulk-tx]');
+    if (txCb) {
+      if (txCb.checked) S.bulkSel[txCb.dataset.bulkTx] = true; else delete S.bulkSel[txCb.dataset.bulkTx];
+      render(); return;
+    }
+    const rvCb = ev.target.closest && ev.target.closest('[data-bulk-rv]');
+    if (rvCb) {
+      if (rvCb.checked) S.rvBulkSel[rvCb.dataset.bulkRv] = true; else delete S.rvBulkSel[rvCb.dataset.bulkRv];
+      render(); return;
+    }
     const el = ev.target.closest('[data-change]');
     if (!el) return;
     const k = el.dataset.change;
@@ -2375,6 +2911,7 @@
       if (k === 'f-account') { S.filters.account = el.value; render(); }
       else if (k === 'f-cat') { S.filters.cat = el.value; render(); }
       else if (k === 'f-sort') { S.filters.sort = el.value; render(); }
+      else if (k === 'f-cancel') { S.filters.cancel = el.value; render(); }
       else if (k === 'f-excluded') { S.filters.excluded = !!el.checked; render(); }
       else if (k === 'tx-type') { syncTxFields(); }
       else if (k === 'acc-kind') { syncAccFields(); }
@@ -2399,6 +2936,10 @@
   });
 
   document.addEventListener('input', ev => {
+    if (ev.target && ev.target.id === 'tx-merchant') {
+      const slot = $('#tx-suggest-slot');
+      if (slot) slot.innerHTML = suggestChipHTML(ev.target.value);
+    }
     const el = ev.target.closest('[data-input]');
     if (!el) return;
     if (el.dataset.input === 'f-q') {
@@ -2846,6 +3387,37 @@
     }
   }
 
+  // ledger_import_bulk가 canceled 값을 무시하고 저장한 경우를 위해, 방금 들어간 취소건을 찾아 기존 취소 토글 RPC(ledger_tx_update)로 canceled:true 반영
+  async function syncImportedCanceled(rows) {
+    const want = (rows || []).filter(p => p.canceled);
+    if (!want.length) return { fixed: 0, failed: 0 };
+    const times = want.map(p => Date.parse(p.occurred_at)).filter(x => isFinite(x));
+    if (!times.length) return { fixed: 0, failed: 0 };
+    const from = new Date(Math.min(...times) - 36 * 3600 * 1000).toISOString();
+    const to = new Date(Math.max(...times) + 36 * 3600 * 1000).toISOString();
+    let list = [];
+    try {
+      const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
+      list = r.transactions || [];
+    } catch (e) { if (e instanceof AuthError) throw e; return { fixed: 0, failed: want.length }; }
+    const used = new Set();
+    let fixed = 0, failed = 0;
+    for (const p of want) {
+      const pt = Date.parse(p.occurred_at);
+      const cand = list.find(t => !used.has(t.id) && !t.canceled
+        && t.account_id === p.account_id && num(t.amount) === num(p.amount)
+        && Math.abs(Date.parse(t.occurred_at) - pt) < 60 * 1000
+        && String(t.merchant || '') === String(p.merchant || ''));
+      if (!cand) { failed++; continue; }
+      used.add(cand.id);
+      try {
+        const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: cand.id, p_tx: { canceled: true, needs_review: false } });
+        if (r && r.ok) { cand.canceled = true; fixed++; } else failed++;
+      } catch (e) { if (e instanceof AuthError) throw e; failed++; }
+    }
+    return { fixed, failed };
+  }
+
   async function runImport() {
     const st = S.importState;
     const valid = (st.parsed || []).filter(p => !p.skip);
@@ -2856,7 +3428,7 @@
       account_id: st.accountId, installment_months: p.installment_months, memo: p.memo,
       canceled: !!p.canceled,
     }));
-    const total = { inserted: 0, skipped: 0, invalid: 0, needs_review: 0, auto_categorized: 0 };
+    const total = { inserted: 0, skipped: 0, invalid: 0, needs_review: 0, auto_categorized: 0, canceled_fixed: 0, canceled_failed: 0 };
     try {
       for (let i = 0; i < rows.length; i += 150) {
         const r = await rpc('ledger_import_bulk', { p_token: S.token, p_rows: rows.slice(i, i + 150) });
@@ -2864,8 +3436,11 @@
         total.inserted += num(r.inserted); total.skipped += num(r.skipped); total.invalid += num(r.invalid);
         total.needs_review += num(r.needs_review); total.auto_categorized += num(r.auto_categorized);
       }
+      const cs = await syncImportedCanceled(rows);
+      total.canceled_fixed = cs.fixed; total.canceled_failed = cs.failed;
       st.result = total; st.step = 'done';
-      await loadAll(); render(); toast(total.inserted + '건을 가져왔어요');
+      await loadAll(); render();
+      toast(total.inserted + '건을 가져왔어요' + (cs.fixed ? ` (취소 ${cs.fixed}건 반영)` : ''));
     } catch (e) {
       st.step = 'map'; renderModal(); throw e;
     }
@@ -2945,12 +3520,52 @@
             <div class="result-stat"><b>${r.needs_review || 0}</b><span>확인함으로</span></div>
           </div>
           ${r.needs_review ? `<p style="font-size:12.5px;color:var(--sub);margin-bottom:12px">자동 분류되지 않은 ${r.needs_review}건은 <b>알림 확인함</b>에서 카테고리를 골라 주세요.</p>` : ''}
+          ${r.canceled_fixed ? `<p style="font-size:12.5px;color:var(--sub);margin-bottom:12px">취소 건 <b>${r.canceled_fixed}건</b>은 DB에도 취소로 바로 반영했어요.</p>` : ''}
+          ${r.canceled_failed ? `<p style="font-size:12.5px;color:var(--red);margin-bottom:12px">취소 건 ${r.canceled_failed}건은 DB에 취소로 반영하지 못했어요. 거래내역 탭의 <b>취소일 메모 정리</b> 버튼으로 다시 시도할 수 있어요.</p>` : ''}
           <div class="modal-foot"><button class="btn btn-primary" data-act="import-done">확인</button></div>
         </div>
       </div></div>`;
     }
     return '';
   }
+
+  /* ═══════════════ 뒤로가기(popstate) 가드 · 종료 확인 ═══════════════
+     가드 엔트리 { hlGuard: true } 하나만 유지한다 — 이미 가드 상태면 다시 push하지 않아 무한히 쌓이지 않는다.
+     우선순위: (1) 열린 모달만 닫기 → (2) 홈(대시보드) 탭으로 → (3) 종료 확인 모달(로그인 화면 포함 루트) */
+  let leavingApp = false;
+  function guardPush() {
+    try {
+      if (!(history.state && history.state.hlGuard)) history.pushState({ hlGuard: true }, '');
+    } catch (e) { }
+  }
+  function guardRelease() {
+    try { if (history.state && history.state.hlGuard) history.replaceState(null, ''); } catch (e) { }
+  }
+  function handleBack() {
+    if (leavingApp) return;
+    if (S.modal) { closeModal(); guardPush(); return; }
+    if (S.token && S.tab !== 'dashboard') { S.tab = 'dashboard'; render(); window.scrollTo(0, 0); guardPush(); return; }
+    guardPush();
+    openModal({ type: 'exit' });
+  }
+  function exitApp() {
+    leavingApp = true;
+    S.modal = null; renderModal();
+    guardRelease();
+    // 가드 엔트리에서 한 번 되돌아가면 앱 자체 엔트리(pushState 전)에 닿는다.
+    // 같은 문서에 머무는 동안 popstate가 다시 오면 한 번 더 back() 해서 이전 페이지/앱 밖으로 나간다.
+    try { history.back(); } catch (e) { }
+    // 이전 페이지가 없어 앱에 그대로 남은 경우(직접 진입·새 탭)에는 가드를 다시 잡는다
+    setTimeout(() => {
+      if (leavingApp && document.visibilityState !== 'hidden') { leavingApp = false; guardPush(); }
+    }, 500);
+  }
+  window.addEventListener('popstate', () => {
+    if (leavingApp) { try { history.back(); } catch (e) { } return; }
+    handleBack();
+  });
+  window.addEventListener('pageshow', ev => { if (ev.persisted) { leavingApp = false; guardPush(); } });
+  guardPush();
 
   /* ═══════════════ PWA (service worker + install guide) ═══════════════ */
   function initPWA() {
