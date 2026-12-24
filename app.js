@@ -1501,7 +1501,36 @@
     bill: /통신|공과금|구독|관리비|보험|요금|공공/,
     med: /병원|의료|약국|건강/,
   };
-  // 가맹점 이름으로 사용자 카테고리 추천: ① 내 규칙 ② 이미 같은/유사 브랜드로 분류된 내 거래 ③ 키워드 그룹 → 카테고리명
+  /* 자주 쓰는 카테고리 바로 추가 (설정 → 카테고리 관리) · 주유비 원클릭 추가 */
+  const QUICK_CATS = [
+    { name: '주유비', icon: '⛽', color: '#ea580c', kind: 'expense' },
+    { name: '차량유지', icon: '🚗', color: '#64748b', kind: 'expense' },
+    { name: '온라인쇼핑', icon: '🛍', color: '#ec4899', kind: 'expense' },
+    { name: '병원·약국', icon: '🏥', color: '#ef4444', kind: 'expense' },
+    { name: '구독·통신', icon: '🔁', color: '#8b5cf6', kind: 'expense' },
+    { name: '반려동물', icon: '🐾', color: '#d97706', kind: 'expense' },
+  ];
+  const FUEL_CAT_PRESET = QUICK_CATS[0];
+  function catNameOf(c) { return String((c && c.name) || '').trim(); }
+  function hasFuelCat() { return S.cats.some(c => c.kind !== 'income' && /주유|차량/.test(catNameOf(c))); }
+  function quickCatAvailable(p) {
+    const nm = String(p.name || '').trim();
+    if (S.cats.some(c => catNameOf(c) === nm)) return false;
+    if (nm === '주유비' && S.cats.some(c => catNameOf(c).includes('주유'))) return false;
+    return true;
+  }
+  function isFuelGroupMerchant(merchant) {
+    return !!String(merchant || '').trim() && classifyMerchantGroup(merchant, null).key === 'fuel';
+  }
+  // 주유소·차량 가맹점인데 내 카테고리에 주유비(또는 주유/차량)가 없으면 '+ 추천: 주유비 추가' 칩 대상
+  function canSuggestFuelAdd(merchant) {
+    return isFuelGroupMerchant(merchant) && !hasFuelCat();
+  }
+  function fuelAddChipHTML(forCtx, id) {
+    return `<button type="button" class="suggest-chip add" data-act="cat-quick-add" data-for="${esc(forCtx || 'tx-modal')}"${id ? ` data-id="${esc(id)}"` : ''} data-name="${esc(FUEL_CAT_PRESET.name)}" data-icon="${esc(FUEL_CAT_PRESET.icon)}" data-color="${esc(FUEL_CAT_PRESET.color)}" data-kind="${esc(FUEL_CAT_PRESET.kind)}">+ 추천: 주유비 추가</button>`;
+  }
+
+  // 가맹점 이름으로 사용자 카테고리 추천: ⓪ 주유비 최우선 ① 내 규칙 ② 이미 같은/유사 브랜드로 분류된 내 거래 ③ 키워드 그룹 → 카테고리명
   function suggestCategory(merchant) {
     const raw = String(merchant || '').trim();
     if (!raw) return null;
@@ -1514,6 +1543,11 @@
         const c = S.cats.find(x => x.id === r.category_id);
         if (c) return c;
       }
+    }
+    // 주유소·차량 가맹점은 '주유비' 카테고리가 있으면 다른 어떤 추천보다 1순위로
+    if (isFuelGroupMerchant(raw)) {
+      const fuelCat = S.cats.find(x => x.kind !== 'income' && catNameOf(x) === '주유비');
+      if (fuelCat) return fuelCat;
     }
     const tally = new Map();
     for (const t of (S.tx || [])) {
@@ -1540,10 +1574,18 @@
     }
     return null;
   }
-  function suggestChipHTML(merchant) {
+  function suggestChipHTML(merchant, ctx) {
+    const out = [];
     const c = suggestCategory(merchant);
-    if (!c) return '';
-    return `<button type="button" class="suggest-chip" data-act="tx-suggest" data-cat="${esc(c.id)}">추천: ${esc(c.name)}</button>`;
+    if (c) out.push(`<button type="button" class="suggest-chip" data-act="tx-suggest" data-cat="${esc(c.id)}">추천: ${esc(c.name)}</button>`);
+    if (canSuggestFuelAdd(merchant)) out.push(fuelAddChipHTML((ctx && ctx.for) || 'tx-modal', null));
+    return out.join('');
+  }
+  function reviewSuggestHTML(t) {
+    const c = suggestCategory(t.merchant);
+    const rec = c ? `<button type="button" class="suggest-chip" data-act="rev-suggest" data-id="${t.id}" data-cat="${esc(c.id)}">추천: ${esc(c.name)} · 탭해서 선택</button>` : '';
+    const add = canSuggestFuelAdd(t.merchant) ? fuelAddChipHTML('rev', t.id) : '';
+    return (rec || add) ? `<div class="review-suggest">${rec}${add}</div>` : '';
   }
 
   // 유사 결제처(서로 다른 2곳 이상의 이름이 같은 브랜드로 묶이고, 미분류·다른 카테고리가 섞일 때만)
@@ -1630,36 +1672,61 @@
     const sel = scope === 'rv' ? S.rvBulkSel : S.bulkSel;
     return list.length > 0 && list.every(t => sel[t.id]);
   }
+  function bulkSelectAllLabel(scope, short) {
+    const n = bulkSelectableList(scope).length;
+    const all = bulkAllSelected(scope);
+    if (all) return `전체 해제 (${n}건)`;
+    return (scope === 'rv' || short) ? `전체 선택 (${n}건)` : `현재 목록 전체 선택 (${n}건)`;
+  }
   function bulkBarHTML(scope) {
     const isRv = scope === 'rv';
     const on = isRv ? S.rvBulkMode : S.bulkMode;
-    const sel = isRv ? S.rvBulkSel : S.bulkSel;
     if (!on) return '';
-    const ids = Object.keys(sel).filter(id => sel[id]);
-    if (!ids.length) return '';
+    const sel = isRv ? S.rvBulkSel : S.bulkSel;
     const list = isRv ? S.review : S.tx;
     const chosen = list.filter(t => sel[t.id]);
-    if (!chosen.length) return '';
+    const nTarget = bulkSelectableList(scope).length;
+    const allSel = bulkAllSelected(scope);
     const tally = new Map();
     for (const t of chosen) { const c = suggestCategory(t.merchant); if (c) tally.set(c.id, (tally.get(c.id) || 0) + 1); }
     const rec = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0];
     const recCat = rec ? S.cats.find(c => c.id === rec[0]) : null;
+    const fuelAdd = chosen.some(t => canSuggestFuelAdd(t.merchant));
     const p = isRv ? 'rv' : 'tx';
     const opts = `<option value="">카테고리 선택</option>`
       + (recCat ? `<option value="${esc(recCat.id)}" selected>추천: ${esc(recCat.name)}</option>` : '')
       + S.cats.filter(c => !recCat || c.id !== recCat.id).map(c => `<option value="${esc(c.id)}">${esc((c.icon ? c.icon + ' ' : '') + c.name)}${c.kind === 'income' ? ' (수입)' : ''}</option>`).join('');
+    const none = !chosen.length || S.bulkBusy;
     return `<div class="bulk-bar" id="bulk-bar" role="region" aria-label="선택 일괄 관리">
       <div class="bulk-bar-top">
         <b class="bulk-count">${chosen.length}건 선택</b>
         ${recCat ? `<span class="suggest-chip static">추천: ${esc(recCat.name)}</span>` : ''}
-        <button class="btn btn-sm btn-ghost bulk-clear" data-act="${p}-bulk-clear">해제</button>
+        ${fuelAdd ? fuelAddChipHTML('bulk', null) : ''}
+        <span class="bulk-top-actions">
+          <button class="btn btn-sm btn-select-all" data-act="${p}-bulk-select-all" ${nTarget ? '' : 'disabled'}>${bulkSelectAllLabel(scope, true)}</button>
+          ${chosen.length && !allSel ? `<button class="btn btn-sm btn-ghost bulk-clear" data-act="${p}-bulk-clear">해제</button>` : ''}
+        </span>
       </div>
       <div class="bulk-bar-row">
-        <select class="select bulk-cat" id="bulk-cat" aria-label="일괄 적용 카테고리">${opts}</select>
-        <button class="btn btn-primary btn-sm" data-act="${p}-bulk-apply" ${S.bulkBusy ? 'disabled' : ''}>카테고리 일괄 적용</button>
-        <button class="btn btn-sm btn-danger" data-act="${p}-bulk-cancel" ${S.bulkBusy ? 'disabled' : ''}>취소 처리</button>
+        <select class="select bulk-cat" id="bulk-cat" aria-label="일괄 적용 카테고리" ${none ? 'disabled' : ''}>${opts}</select>
+        <button class="btn btn-primary btn-sm" data-act="${p}-bulk-apply" ${none ? 'disabled' : ''}>카테고리 일괄 적용</button>
+        <button class="btn btn-sm btn-danger" data-act="${p}-bulk-cancel" ${none ? 'disabled' : ''}>취소 처리</button>
       </div>
     </div>`;
+  }
+  // 자주 쓰는 카테고리 원클릭 추가 — 기존 카테고리 추가 RPC(ledger_category_add) 그대로 사용, 누를 때만 생성
+  async function addQuickCategory(p) {
+    const name = String(p.name || '').trim();
+    if (!name) return null;
+    const existing = S.cats.find(c => catNameOf(c) === name);
+    if (existing) return existing;
+    const r = await rpc('ledger_category_add', {
+      p_token: S.token, p_name: name, p_color: p.color || '#8b95a1',
+      p_kind: p.kind || 'expense', p_icon: p.icon || '',
+    });
+    if (!r || !r.ok) throw new Error((r && r.error) || '추가 실패');
+    await loadAll();
+    return S.cats.find(c => catNameOf(c) === name) || null;
   }
   async function bulkApply(scope, mode) {
     if (S.bulkBusy) return;
@@ -1804,7 +1871,7 @@
         <button class="${S.txView === 'merchant' ? 'on' : ''}" data-act="tx-view" data-val="merchant" role="tab" aria-selected="${S.txView === 'merchant'}">결제처별 모아보기</button>
       </div>
       <button class="btn btn-sm ${S.bulkMode ? 'btn-primary' : ''}" data-act="tx-bulk-toggle">${S.bulkMode ? '선택 관리 종료' : '선택 관리'}</button>
-      ${S.bulkMode ? `<button class="btn btn-sm" data-act="tx-bulk-select-all">${bulkAllSelected('tx') ? '전체 해제' : '현재 목록 전체 선택'}</button>` : ''}
+      ${S.bulkMode ? `<button class="btn btn-sm btn-select-all" data-act="tx-bulk-select-all">${bulkSelectAllLabel('tx')}</button>` : ''}
     </div>
     <div class="filters">
       <div class="seg">
@@ -1914,7 +1981,7 @@
       </div>
       ${t.raw_text ? `<pre class="review-raw">${esc(t.raw_text)}</pre>` : ''}
       ${t.memo ? `<p class="hint review-memo">메모: ${esc(t.memo)}</p>` : ''}
-      ${(() => { const sg = suggestCategory(t.merchant); return sg ? `<div class="review-suggest"><button type="button" class="suggest-chip" data-act="rev-suggest" data-id="${t.id}" data-cat="${esc(sg.id)}">추천: ${esc(sg.name)} · 탭해서 선택</button></div>` : ''; })()}
+      ${reviewSuggestHTML(t)}
       <div class="review-grid">
         <div><label>카테고리</label><select class="select" id="rev-cat-${t.id}"><option value="">선택 안 함</option>${catOpts}</select></div>
         <div><label>계좌·카드</label><select class="select" id="rev-acc-${t.id}"><option value="">계좌 선택</option>${accOpts}</select></div>
@@ -1935,13 +2002,12 @@
   }
 
   function reviewHTML() {
-    const allSel = bulkAllSelected('rv');
     return `
     <div class="page-head">
       <div><div class="page-title">알림 확인함</div><div class="page-sub">자동으로 들어온 알림·명세서 중 확인이 필요한 내역 ${S.review.length}건</div></div>
       <div class="head-actions">
         ${S.review.length ? `<button class="btn btn-sm ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
-        ${S.rvBulkMode && S.review.length ? `<button class="btn btn-sm" data-act="rv-bulk-select-all">${allSel ? '전체 해제' : '전체 선택'}</button>` : ''}
+        ${S.rvBulkMode && S.review.length ? `<button class="btn btn-sm btn-select-all" data-act="rv-bulk-select-all">${bulkSelectAllLabel('rv')}</button>` : ''}
         <button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button>
       </div>
     </div>
@@ -2006,8 +2072,15 @@
         <button class="btn btn-primary btn-sm" data-act="save-owner-pin">PIN 변경</button>
       </section>
 
-      <section class="card">
+      <section class="card" id="cat-manage-card">
         <div class="card-head"><h3 class="card-title">🏷 카테고리 관리</h3></div>
+        ${(() => {
+          const qc = QUICK_CATS.filter(quickCatAvailable);
+          return qc.length ? `<div class="quick-cat-wrap">
+            <div class="quick-cat-label">자주 쓰는 카테고리 바로 추가</div>
+            <div class="quick-cats">${qc.map(p => `<button type="button" class="suggest-chip add quick-cat-chip" data-act="cat-quick-add" data-for="settings" data-name="${esc(p.name)}" data-icon="${esc(p.icon)}" data-color="${esc(p.color)}" data-kind="${esc(p.kind)}">+ ${esc(p.icon)} ${esc(p.name)}</button>`).join('')}</div>
+          </div>` : '';
+        })()}
         <div class="tag-list" style="margin-bottom:14px">
           ${S.cats.map(c => `<span class="tag" style="background:${hexToSoft(c.color)}"><span>${esc(c.icon || '')} ${esc(c.name)}</span><button data-act="del-cat" data-id="${c.id}" aria-label="${esc(c.name)} 삭제">✕</button></span>`).join('')}
         </div>
@@ -2105,7 +2178,7 @@
             <div class="field"><label>금액(원)</label><input class="input num" id="tx-amount" type="number" inputmode="numeric" min="0" placeholder="0" value="${t.amount != null ? Math.round(num(t.amount)) : ''}"></div>
           </div>
           <div class="field"><label>가맹점·내용</label><input class="input" id="tx-merchant" placeholder="예: 스타벅스" value="${esc(t.merchant || '')}"></div>
-          <div class="field" id="tx-cat-row"><label>카테고리</label><select class="select" id="tx-cat">${allCatOpts}</select><div class="suggest-row" id="tx-suggest-slot">${suggestChipHTML(t.merchant)}</div></div>
+          <div class="field" id="tx-cat-row"><label>카테고리</label><select class="select" id="tx-cat">${allCatOpts}</select><div class="suggest-row" id="tx-suggest-slot">${suggestChipHTML(t.merchant, { for: 'tx-modal' })}</div></div>
           <div class="field-row">
             <div class="field"><label id="tx-acc-label">계좌·카드</label><select class="select" id="tx-acc">${accOpts(defaultAcc)}</select></div>
             <div class="field" id="tx-to-row"><label>받는 계좌</label><select class="select" id="tx-to">${accOpts(t.to_account_id || '')}</select></div>
@@ -2471,7 +2544,7 @@
   }
 
   let acting = false;
-  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all']);
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'cat-quick-add', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
@@ -2724,6 +2797,44 @@
         toast('카테고리를 추가했어요'); await loadAll(); render();
         break;
       }
+      case 'cat-quick-add': {
+        const name = String(el.dataset.name || '').trim();
+        if (!name) break;
+        acting = true;
+        try {
+          const cat = await addQuickCategory({
+            name, icon: el.dataset.icon || '', color: el.dataset.color || '#8b95a1', kind: el.dataset.kind || 'expense',
+          });
+          if (!cat) { toast('카테고리를 추가하지 못했어요', true); break; }
+          toast(`'${cat.name}' 카테고리를 추가했어요`);
+          const ctx = el.dataset.for || '';
+          if (ctx === 'tx-modal') {
+            // 모달에 입력 중인 값은 그대로 두고, 카테고리 목록에 새 옵션만 더해 바로 선택한다
+            const sel = $('#tx-cat');
+            if (sel) {
+              const grp = Array.from(sel.querySelectorAll('optgroup')).find(g => g.label === (cat.kind === 'income' ? '수입 카테고리' : '지출 카테고리'));
+              const opt = document.createElement('option');
+              opt.value = cat.id; opt.textContent = (cat.icon ? cat.icon + ' ' : '') + cat.name;
+              if (grp) grp.appendChild(opt); else sel.appendChild(opt);
+              sel.value = cat.id;
+            }
+            const slot = $('#tx-suggest-slot');
+            if (slot) slot.innerHTML = suggestChipHTML(($('#tx-merchant') || {}).value || '', { for: 'tx-modal' });
+          } else if (ctx === 'rev') {
+            const id = el.dataset.id || '';
+            render();
+            const sel = document.getElementById('rev-cat-' + id);
+            if (sel) sel.value = cat.id;
+          } else if (ctx === 'bulk') {
+            render();
+            const sel = $('#bulk-cat');
+            if (sel) sel.value = cat.id;
+          } else {
+            render();
+          }
+        } finally { acting = false; }
+        break;
+      }
       case 'del-cat': {
         const c = S.cats.find(x => x.id === el.dataset.id); if (!c) break;
         if (!confirm(`'${c.name}' 카테고리를 삭제할까요?\n이 카테고리의 거래는 미분류로 바뀌고 자동분류 규칙도 지워져요.`)) break;
@@ -2884,6 +2995,121 @@
     }
   }
 
+  /* ═══════════════ 길게 눌러 선택 (롱프레스) ═══════════════
+     - 거래내역(#tx-results) 행·결제처별 모아보기 펼친 행·확인함 카드에서 450ms 이상 누르면
+       선택 모드를 켜고 누른 항목을 바로 선택(이미 선택 모드면 토글). 10px 넘게 움직이면 취소.
+     - 롱프레스 직후 발생하는 click 1회는 lastLongPressAt로 무시해 수정 모달·체크박스 중복 토글을 막는다. */
+  const LONG_PRESS_MS = 450;
+  const LONG_PRESS_MOVE_PX = 10;
+  let lpState = null;
+  let lastLongPressAt = 0;
+
+  function longPressRow(target) {
+    if (!target || !target.closest) return null;
+    if (target.closest('input, select, textarea, .bulk-check, label')) return null;
+    const txRow = target.closest('#tx-results .tx-row[data-id], #tx-results .tx-row[data-row-id]');
+    if (txRow) {
+      const btn = target.closest('button, a');
+      if (btn && btn !== txRow && !btn.classList.contains('tx-row')) return null;
+      const id = txRow.dataset.rowId || txRow.dataset.id;
+      if (!id) return null;
+      return { el: txRow, scope: 'tx', id: String(id) };
+    }
+    const rv = target.closest('.review-card[data-review-id]');
+    if (rv) {
+      if (target.closest('button, a')) return null;
+      return { el: rv, scope: 'rv', id: String(rv.dataset.reviewId) };
+    }
+    return null;
+  }
+
+  function clearLpState(removeVisual) {
+    if (!lpState) return;
+    if (lpState.timer) clearTimeout(lpState.timer);
+    if (removeVisual && lpState.row && lpState.row.el) {
+      try { lpState.row.el.classList.remove('pressing'); } catch (e) { }
+    }
+    lpState = null;
+  }
+
+  function fireLongPress(row) {
+    lastLongPressAt = Date.now();
+    try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { }
+    if (row.scope === 'rv') {
+      if (!S.rvBulkMode) { S.rvBulkMode = true; S.rvBulkSel = { [row.id]: true }; }
+      else if (S.rvBulkSel[row.id]) delete S.rvBulkSel[row.id];
+      else S.rvBulkSel[row.id] = true;
+      render();
+    } else {
+      if (!S.bulkMode) { S.bulkMode = true; S.bulkSel = { [row.id]: true }; }
+      else if (S.bulkSel[row.id]) delete S.bulkSel[row.id];
+      else S.bulkSel[row.id] = true;
+      render();
+    }
+  }
+
+  function beginLongPress(target, x, y) {
+    const row = longPressRow(target);
+    if (!row) return;
+    clearLpState(true);
+    const st = { row, x, y, timer: null };
+    row.el.classList.add('pressing');
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      if (lpState !== st) return;
+      lpState = null;
+      fireLongPress(row);
+    }, LONG_PRESS_MS);
+    lpState = st;
+  }
+
+  function moveLongPress(x, y) {
+    if (!lpState) return;
+    if (Math.hypot(x - lpState.x, y - lpState.y) > LONG_PRESS_MOVE_PX) clearLpState(true);
+  }
+
+  if (window.PointerEvent) {
+    document.addEventListener('pointerdown', ev => {
+      if (ev.button != null && ev.button !== 0) return;
+      if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
+      beginLongPress(ev.target, ev.clientX, ev.clientY);
+    });
+    document.addEventListener('pointermove', ev => moveLongPress(ev.clientX, ev.clientY), { passive: true });
+    document.addEventListener('pointerup', () => clearLpState(true));
+    document.addEventListener('pointercancel', () => clearLpState(true));
+  } else {
+    document.addEventListener('touchstart', ev => {
+      if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
+      const t = ev.touches && ev.touches[0]; if (!t) return;
+      beginLongPress(ev.target, t.clientX, t.clientY);
+    }, { passive: true });
+    document.addEventListener('touchmove', ev => {
+      const t = ev.touches && ev.touches[0]; if (t) moveLongPress(t.clientX, t.clientY);
+    }, { passive: true });
+    document.addEventListener('touchend', () => clearLpState(true), { passive: true });
+    document.addEventListener('touchcancel', () => clearLpState(true), { passive: true });
+    document.addEventListener('mousedown', ev => {
+      if (ev.button != null && ev.button !== 0) return;
+      if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
+      beginLongPress(ev.target, ev.clientX, ev.clientY);
+    });
+    document.addEventListener('mousemove', ev => moveLongPress(ev.clientX, ev.clientY), { passive: true });
+    document.addEventListener('mouseup', () => clearLpState(true));
+  }
+  window.addEventListener('scroll', () => clearLpState(true), { passive: true, capture: true });
+  document.addEventListener('contextmenu', ev => {
+    if (longPressRow(ev.target)) ev.preventDefault();
+  });
+
+  // 롱프레스 직후의 click 1회만 무시 (거래 수정 모달 열림·체크박스 중복 토글 방지)
+  document.addEventListener('click', ev => {
+    if (lastLongPressAt && Date.now() - lastLongPressAt < 600) {
+      lastLongPressAt = 0;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+
   document.addEventListener('click', async ev => {
     const el = ev.target.closest('[data-act]');
     if (!el) return;
@@ -2938,7 +3164,7 @@
   document.addEventListener('input', ev => {
     if (ev.target && ev.target.id === 'tx-merchant') {
       const slot = $('#tx-suggest-slot');
-      if (slot) slot.innerHTML = suggestChipHTML(ev.target.value);
+      if (slot) slot.innerHTML = suggestChipHTML(ev.target.value, { for: 'tx-modal' });
     }
     const el = ev.target.closest('[data-input]');
     if (!el) return;
