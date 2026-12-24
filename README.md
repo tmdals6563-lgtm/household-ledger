@@ -11,7 +11,7 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | 파일 | 설명 |
 | --- | --- |
 | `index.html` | 개인 가계부 앱 셸 (단일 페이지, PWA 메타·manifest 연결) |
-| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인 PIN 변경), 예산·카드 실적·6개월 추이·고정 템플릿·CSV·PWA 등록 |
+| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인 PIN 변경), 예산·카테고리별 예산·연간 결산 리포트·카드 실적·6개월 추이·고정 템플릿·할부 완납 예정표·거래 고급 필터·CSV·설정 클라우드 동기화·PWA 등록 |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
 | `manifest.webmanifest` | PWA 매니페스트 (name·short_name `가계부`, standalone, 테마 `#3182f6`) |
@@ -19,14 +19,26 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | `icons/` | PWA 아이콘 4종 (192·512·maskable 512·apple-touch-icon 180) |
 | `favicon.svg` | 파비콘 (아이콘 원본 디자인) |
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |
+| `supabase/user_prefs_sync.sql` | (선택) 설정 클라우드 동기화용 SQL — Supabase SQL Editor에 한 번 실행 (재실행 안전, 기존 테이블/RPC 미변경). 미실행 시 앱은 "로컬 전용" 으로 정상 동작 |
 
-## 기기에만 저장되는 설정 (localStorage)
+## 기기에만 저장되는 설정 (localStorage) · 선택 클라우드 동기화
 
-DB 스키마를 바꾸지 않고 아래 값은 브라우저 `localStorage`(`ledger.prefs.v1`)에만 저장합니다.
+DB 스키마를 바꾸지 않고 아래 값은 브라우저 `localStorage`(`ledger.prefs.v1`)에 먼저 저장합니다.
 설정 탭의 **JSON 설정 백업/복원** 버튼으로 기기 이전·초기화 전에 옮길 수 있습니다.
 
-- 월 목표 예산, 카드별 목표 실적·결제일 보완값, 실적 제외 거래 목록
+- 월 목표 예산, 카테고리별 예산, 카드별 목표 실적·결제일 보완값, 실적 제외 거래 목록
 - 고정 지출·수입 템플릿과 템플릿별 등록 월 기록 (등록 시 기존 `ledger_tx_add` RPC로 실제 거래 등록)
+
+`supabase/user_prefs_sync.sql` 을 Supabase SQL Editor에서 한 번 실행하면 위 값이 `ledger_user_prefs` 테이블에
+`ledger_prefs_get` / `ledger_prefs_set` RPC 로 동기화되어 폰·PC에서 같은 설정을 씁니다(변경 시 1.5초 디바운스 업로드,
+`updated_at` 비교로 최신 값 병합). SQL을 실행하지 않으면 RPC 오류 없이 조용히 로컬 전용 모드로 동작합니다.
+
+## 명세서 가져오기
+
+카드사·은행 엑셀/CSV의 1~10행 사이에서 `거래일(승인일)`·`가맹점명`·`금액(승인금액)` 헤더가 모인 행을 자동 탐지합니다.
+현대카드 `실시간 이용내역`(1행 제목·2행 소제목·3행 헤더)처럼 제목 행이 있어도 헤더를 찾고,
+`승인시각`·`취소일`·`승인구분(취소/부분취소)`·`할부개월`·`카드종류`·`이용구분`·`카드구분`·`승인번호` 열을 자동 매핑합니다.
+취소 거래는 취소 표시로, 카드종류 값은 계좌 키워드 매칭에 활용합니다.
 
 ## 보안
 

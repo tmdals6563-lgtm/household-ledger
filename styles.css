@@ -390,6 +390,114 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 .spinner{width:26px;height:26px;border-radius:50%;border:3px solid var(--gray2);border-top-color:var(--blue);animation:spin .8s linear infinite;margin:0 auto 10px}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* ── category budgets (카테고리별 예산) ──── */
+.head-badges{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.cat-budget-card .card-head{flex-wrap:wrap;row-gap:4px}
+.cat-budget-card .card-title{white-space:nowrap}
+.over-badge{display:inline-flex;align-items:center;font-size:11px;font-weight:800;padding:2px 7px;border-radius:8px;background:var(--red-weak);color:var(--red);white-space:nowrap}
+.cat-ico.sm{width:24px;height:24px;border-radius:8px;font-size:13px;flex:none}
+.cat-budget{margin-top:7px;padding:6px 8px;border-radius:10px;background:var(--gray)}
+.cat-budget.warn{background:#fff6e8}
+.cat-budget.over{background:var(--red-weak)}
+.cat-budget-top{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--sub);margin-bottom:4px;flex-wrap:wrap}
+.cat-budget-top b{font-weight:800;color:var(--text);white-space:nowrap}
+.cat-budget.warn .cat-budget-top b{color:#d97706}
+.cat-budget.over .cat-budget-top b{color:var(--red)}
+.cat-budget-bar{height:6px}
+.cat-budget-bar.warn span{background:#ff8a00!important}
+.cat-budget-bar.over span{background:var(--red)!important}
+.cb-list{display:flex;flex-direction:column;gap:10px}
+.cb-row{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:#fff}
+.cb-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.cb-name{display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;min-width:0}
+.cb-pct{font-weight:800;font-size:14px;color:var(--blue)}
+.cb-pct.warn{color:#ff8a00}
+.cb-pct.over{color:var(--red)}
+.cb-bar{height:9px;border-radius:5px;background:var(--gray);overflow:hidden}
+.cb-bar span{display:block;height:100%;border-radius:5px;background:var(--blue)}
+.cb-bar.warn span{background:#ff8a00}
+.cb-bar.over span{background:var(--red)}
+.cb-foot{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--sub)}
+.cb-foot b{font-weight:800;color:var(--text)}
+.cb-foot b.warn{color:#d97706}
+.cb-foot b.over{color:var(--red)}
+.cb-edit-list{display:flex;flex-direction:column;gap:10px}
+.cb-edit-row{border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.cb-edit-name{display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;margin-bottom:8px}
+.cb-edit-form{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cb-edit-form .input{flex:1;min-width:120px;height:38px;border-radius:11px;font-size:13.5px}
+.cb-edit-form .btn-sm{height:38px}
+
+/* ── sync settings ───────────────────── */
+.sync-badge{display:inline-flex;align-items:center;font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;white-space:nowrap}
+.sync-badge.cloud{background:var(--blue-weak);color:var(--blue)}
+.sync-badge.local{background:var(--gray);color:var(--sub)}
+.sync-badge.syncing{background:#fff6e8;color:#d97706}
+.sync-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* ── annual report ───────────────────── */
+.annual-entry{padding:18px 22px}
+.annual-nav{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.annual-nav .annual-year{font-size:17px;font-weight:800;min-width:76px;text-align:center}
+.annual-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:4px}
+.annual-summary > div{background:var(--gray);border-radius:12px;padding:10px 11px;min-width:0}
+.annual-summary span{display:block;font-size:11.5px;color:var(--sub);font-weight:600}
+.annual-summary b{display:block;font-size:15px;font-weight:800;margin-top:2px;letter-spacing:-.02em;overflow-wrap:anywhere}
+.annual-summary small{display:block;font-size:10px;color:var(--muted);margin-top:1px}
+.annual-summary b.neg,.annual-table td.neg{color:var(--red)}
+.annual-h{font-size:13.5px;font-weight:800;margin:16px 0 8px}
+.annual-legend{display:flex;gap:12px;font-size:11.5px;color:var(--sub);font-weight:600;margin-bottom:6px}
+.annual-legend .dot{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:4px}
+.annual-legend .dot.exp{background:var(--blue)}
+.annual-legend .dot.inc{background:#2bc48a}
+.annual-chart{display:flex;gap:2px;align-items:flex-end;height:78px;padding:4px 0 0}
+.annual-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;justify-content:flex-end;border-radius:8px;padding:3px 1px 2px}
+.annual-col.cur{background:var(--blue-bg)}
+.annual-bars{display:flex;gap:1px;align-items:flex-end;flex:1;width:100%;justify-content:center}
+.annual-b{flex:1;max-width:10px;min-width:0;height:100%;display:flex;align-items:flex-end}
+.annual-b i{display:block;width:100%;border-radius:3px 3px 1px 1px;min-height:2px}
+.annual-b i.exp{background:var(--blue)}
+.annual-b i.inc{background:#2bc48a}
+.annual-b i.zero{background:var(--gray2);height:2px!important}
+.annual-m{font-size:9.5px;color:var(--sub);font-weight:700;line-height:1.1}
+.annual-col.cur .annual-m{color:var(--blue)}
+.annual-table-wrap{margin-top:10px;max-height:none}
+.annual-table{font-size:12px}
+.annual-table th,.annual-table td{padding:6px 8px}
+.annual-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+.annual-list{display:flex;flex-direction:column}
+.annual-row{display:flex;align-items:center;gap:6px 8px;padding:8px 2px;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.annual-row:first-child{border-top:0}
+.ar-rank{width:18px;height:18px;border-radius:6px;background:var(--blue-weak);color:var(--blue);font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.ar-name{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar-amt{font-weight:800;white-space:nowrap;margin-left:auto}
+.ar-sub{color:var(--muted);font-size:11px;white-space:nowrap}
+
+/* ── installment schedule ────────────── */
+.inst-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.inst-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:9px 0}
+.inst-grid > div{background:var(--gray);border-radius:10px;padding:7px 9px;min-width:0}
+.inst-grid span{display:block;font-size:10.5px;color:var(--sub);font-weight:600}
+.inst-grid b{display:block;font-size:13px;font-weight:800;margin-top:1px;overflow-wrap:anywhere}
+.inst-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.inst-schedule{table-layout:fixed;width:100%}
+.inst-schedule th,.inst-schedule td{white-space:normal;padding:7px 5px;font-size:11.5px;word-break:keep-all;overflow-wrap:anywhere;vertical-align:top}
+.inst-schedule th:nth-child(1),.inst-schedule td:nth-child(1){width:26%}
+.inst-schedule th:nth-child(2),.inst-schedule td:nth-child(2){width:26%}
+.inst-schedule th:nth-child(3),.inst-schedule td:nth-child(3){width:13%}
+.inst-schedule th:nth-child(4),.inst-schedule td:nth-child(4){width:35%}
+.inst-schedule .mini-badge{display:inline-block;margin-top:2px}
+.inst-schedule .payoff-badge{display:inline-block;white-space:normal}
+#inst-card .table-scroll{max-height:none}
+.payoff-badge{display:inline-block;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:6px;background:var(--green-weak);color:var(--green);white-space:nowrap}
+
+/* ── tx filter summary ───────────────── */
+.tx-summary{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--sub);margin-bottom:10px;padding:8px 12px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.tx-summary b{color:var(--text);font-weight:800}
+.tx-summary-sort{color:var(--muted);margin-left:auto}
+.filter-check{height:40px;padding:0 8px;font-size:13px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.preview-table tr.canceled td{color:var(--muted);text-decoration:line-through}
+
 /* ── responsive ───────────────────────── */
 @media (max-width:920px){
   .two-col{grid-template-columns:1fr}
@@ -440,6 +548,12 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
   .budget-pct{font-size:19px}
   .inline-form .input{max-width:none}
   .tpl-actions .btn-sm{height:36px;padding:0 10px;font-size:13px}
+  .annual-summary{grid-template-columns:1fr 1fr}
+  .annual-grid{grid-template-columns:1fr}
+  .inst-grid{grid-template-columns:1fr 1fr}
+  .tx-summary-sort{margin-left:0}
+  .filter-check{flex:1 1 calc(50% - 4px);justify-content:center}
+  .filters > .btn-sm{flex:1 1 calc(50% - 4px)}
 }
 @media (max-width:420px){
   .metric-grid{gap:8px}
