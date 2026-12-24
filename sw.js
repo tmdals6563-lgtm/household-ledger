@@ -4,12 +4,13 @@
  *  - Supabase API · 외부 출처 요청은 그대로 네트워크로 통과시킨다.
  *  - 앱 셸은 네트워크 우선, 실패(오프라인) 시 캐시로 폴백한다.
  */
-const VERSION = 'hl-v6';
+const VERSION = 'hl-v7';
 const CACHE_NAME = 'household-ledger-' + VERSION;
 const SHELL_ASSETS = [
   'index.html',
   'styles.css',
   'app.js',
+  'ledger_v20.js',
   'config.js',
   'favicon.svg',
   'manifest.webmanifest',

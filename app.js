@@ -355,6 +355,7 @@
     annual: null, annualYear: Number(nowMonthKST().slice(0, 4)),
     modal: null, importState: null,
     loginErr: '', loginBusy: false,
+    reveal: {},
   };
 
   const KIND_LABEL = { bank: '은행', card: '카드', cash: '현금', loan: '대출' };
@@ -362,6 +363,8 @@
   const NAV = [
     { id: 'dashboard', icon: '📊', label: '대시보드', short: '홈' },
     { id: 'tx', icon: '🧾', label: '거래내역', short: '거래' },
+    { id: 'fixed', icon: '📌', label: '고정비', short: '고정비' },
+    { id: 'goals', icon: '🎯', label: '돈 모으기', short: '목표' },
     { id: 'assets', icon: '🏦', label: '자산·대출', short: '자산' },
     { id: 'review', icon: '🔔', label: '알림 확인함', short: '확인함' },
   ];
@@ -430,6 +433,7 @@
     S.installments = inst.installments || [];
     S.review = rev.transactions || [];
     S.trend = null;
+    if (window.LedgerV20) LedgerV20.snapshotLoans(S.accounts, nowMonthKST());
     await Promise.all([loadMonth(), loadTrend()]);
   }
   async function loadMonth() {
@@ -457,12 +461,13 @@
         end,
         months: months.map(m => ({ month: m, exp: by[m].exp, inc: by[m].inc })),
         expTotal: sum(months.map(m => by[m].exp)), incTotal: sum(months.map(m => by[m].inc)),
+        tx: list, // v20: 카테고리별 월 추이 → 가맹점 드릴다운용 (최근 6개월 원본)
         error: false,
       };
     } catch (e) {
       if (e instanceof AuthError) throw e;
       S.trend = {
-        end, months: months.map(m => ({ month: m, exp: 0, inc: 0 })), expTotal: 0, incTotal: 0, error: true,
+        end, months: months.map(m => ({ month: m, exp: 0, inc: 0 })), expTotal: 0, incTotal: 0, tx: [], error: true,
       };
     }
   }
@@ -477,10 +482,13 @@
     app.innerHTML = shellHTML();
     const view = $('#view');
     if (S.tab === 'tx') view.innerHTML = txHTML();
+    else if (S.tab === 'fixed') view.innerHTML = LedgerV20.fixedTabHTML({ installments: S.installments, accounts: S.accounts });
+    else if (S.tab === 'goals') view.innerHTML = LedgerV20.goalsTabHTML();
     else if (S.tab === 'assets') view.innerHTML = assetsHTML();
     else if (S.tab === 'review') view.innerHTML = reviewHTML();
     else if (S.tab === 'settings') view.innerHTML = settingsHTML();
     else view.innerHTML = dashboardHTML();
+    if (S.tab === 'tx') bindChipScroll();
     renderModal();
   }
 
@@ -658,6 +666,7 @@
     if (t.needs_review && !cx) badges.push('<span class="mini-badge review">확인 필요</span>');
     if (t.is_date_shared) badges.push('<span class="mini-badge date">💙 데이트</span>');
     if (isTxExcluded(t.id)) badges.push('<span class="mini-badge">실적 제외</span>');
+    if (window.LedgerV20 && !cx) { const vb = LedgerV20.bizBadgeHTML(t); if (vb) badges.push(vb); }
     if (t.installment_months > 1 && t.type === 'expense') badges.push(`<span class="mini-badge inst">${t.installment_months}개월</span>`);
     return `<span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
       <span class="tx-main">
@@ -685,6 +694,7 @@
   }
 
   function computeStats() {
+    const excludeBiz = !!(window.LedgerV20 && LedgerV20.excludeBizOn());
     const active = S.tx.filter(t => !isTxCanceled(t));
     const am = accMap();
     const live = S.accounts.filter(a => !a.archived);
@@ -694,13 +704,19 @@
     const nonAvailable = sum(live.map(a => a.non_available));
     const loanBalance = sum(loans.map(a => a.balance));
     const interestPayment = sum(loans.map(a => a.interest_payment));
-    let income = 0, expense = 0, incomeCount = 0, netLiquid = 0;
+    let income = 0, expense = 0, actualExpense = 0, bizExpense = 0, incomeCount = 0, netLiquid = 0;
     const catAmounts = new Map();
     const isLiq = a => a && (a.kind === 'bank' || a.kind === 'cash');
+    const bizOf = t => !!(window.LedgerV20 && LedgerV20.isBiz(t));
     for (const t of active) {
       const amt = num(t.amount);
       if (t.type === 'income') { income += amt; incomeCount++; }
-      if (t.type === 'expense') { expense += amt; const cid = t.category_id || '_none'; catAmounts.set(cid, (catAmounts.get(cid) || 0) + amt); }
+      if (t.type === 'expense') {
+        actualExpense += amt;
+        const biz = bizOf(t);
+        if (biz) bizExpense += amt;
+        if (!(excludeBiz && biz)) { expense += amt; const cid = t.category_id || '_none'; catAmounts.set(cid, (catAmounts.get(cid) || 0) + amt); }
+      }
       const a = am[t.account_id], b = am[t.to_account_id];
       if (t.type === 'expense' && isLiq(a)) netLiquid -= amt;
       if (t.type === 'income' && isLiq(a)) netLiquid += amt;
@@ -710,7 +726,8 @@
       }
     }
     const prevBalance = liquidBalance - netLiquid;
-    const expectedBalance = prevBalance + income - expense;
+    const expectedBalance = prevBalance + income - actualExpense;
+    const usableMoney = expectedBalance - nonAvailable; // v20: 쓸 수 있는 돈 = 예상 잔액 − 비가용자금
     const cm = catMap();
     const byCategory = Array.from(catAmounts.entries()).map(([id, amount]) => {
       const c = cm[id];
@@ -726,6 +743,7 @@
     const dayAmts = Array.from({ length: dnum }, () => 0);
     for (const t of active) {
       if (t.type !== 'expense') continue;
+      if (excludeBiz && bizOf(t)) continue;
       const day = Number(dateKey(t.occurred_at).slice(8, 10));
       const wi = Math.min(weekCount - 1, Math.floor((day - 1) / 7));
       weekAmts[wi] += num(t.amount);
@@ -736,8 +754,8 @@
     const instMonthly = sum(instActive.map(i => Math.round(num(i.total_amount) / Math.max(1, num(i.months)))));
     const instRemaining = sum(S.installments.map(i => i.remaining_amount));
     return {
-      liquidBalance, nonAvailable, loanBalance, interestPayment, income, expense, incomeCount,
-      prevBalance, expectedBalance, byCategory, weekAmts, dayAmts, instActive, instMonthly, instRemaining, loanCount: loans.length,
+      liquidBalance, nonAvailable, loanBalance, interestPayment, income, expense, actualExpense, bizExpense, incomeCount,
+      prevBalance, expectedBalance, usableMoney, byCategory, weekAmts, dayAmts, instActive, instMonthly, instRemaining, loanCount: loans.length,
     };
   }
 
@@ -929,9 +947,11 @@
       <div class="trend-foot"><span>6개월 지출 <b class="num">${won(tr.expTotal)}</b></span><span>6개월 수입 <b class="num">${won(tr.incTotal)}</b></span></div>`;
     }
     const range = tr && tr.months && tr.months.length ? `${ymShort(tr.months[0].month)} ~ ${ymShort(tr.months[5].month)}` : '';
+    const v20ct = (tr && !tr.error && tr.tx && window.LedgerV20) ? LedgerV20.catTrendHTML(tr.tx, S.month, catMap()) : '';
     return `<section class="card trend-card" id="trend-card">
       <div class="card-head"><h3 class="card-title">📈 최근 6개월 지출·수입</h3><span class="card-more">${esc(range)}</span></div>
       ${body}
+      ${v20ct}
     </section>`;
   }
 
@@ -1318,9 +1338,11 @@
         <div>할부 남은 금액<b class="num">${won(st.instRemaining)}</b></div>
       </div>
     </section>
+    ${LedgerV20.usableCardHTML(st)}
     ${budgetCardHTML(st)}
     ${catBudgetCardHTML(st)}
     ${annualEntryHTML()}
+
     <div class="metric-grid">
       <div class="metric"><div class="m-label">💳 이번 달 지출</div><div class="m-value num">${won(st.expense)}</div><div class="m-sub">취소 거래 제외</div></div>
       <div class="metric accent"><div class="m-label">💰 이번 달 수입</div><div class="m-value num">${won(st.income)}</div><div class="m-sub">${st.incomeCount}건</div></div>
@@ -1329,6 +1351,7 @@
       <div class="metric warn"><div class="m-label">🏦 대출금 잔액</div><div class="m-value num">${won(st.loanBalance)}</div><div class="m-sub">${st.loanCount}건</div></div>
       <div class="metric"><div class="m-label">📉 이자 상환액</div><div class="m-value num">${won(st.interestPayment)}</div><div class="m-sub">월 기준</div></div>
     </div>
+    ${LedgerV20.fixedSummaryCardHTML(S.installments, S.accounts)}
     <div class="two-col">
       <div>
         <section class="card">
@@ -1387,7 +1410,10 @@
           ${recent.length ? `<div class="tx-group" style="box-shadow:none;border:0;margin:0">${recent.map(txRowHTML).join('')}</div>` : emptyHTML('아직 기록된 거래가 없어요', '+ 거래 추가로 시작해 보세요.')}
         </section>
       </div>
-    </div>`;
+    </div>
+    ${LedgerV20.settleCardHTML(st)}
+    ${LedgerV20.bizCardHTML(st, S.tx)}
+    `;
   }
 
   /* ═══════════════ transactions ═══════════════ */
@@ -2182,8 +2208,30 @@
       <label class="check filter-check"><input type="checkbox" data-change="f-excluded" ${f.excluded ? 'checked' : ''}> 실적 제외만</label>
       <button class="btn btn-sm" data-act="tx-filter-reset">↺ 필터 초기화</button>
     </div>
+    <div class="v20-chip-scroll" id="v20-cat-chip-wrap">
+      <div class="v20-chip-row" id="v20-cat-chips" role="tablist" aria-label="카테고리 빠른 필터">
+        <button class="v20-chip ${f.cat === 'all' ? 'on' : ''}" data-act="set-filter" data-key="cat" data-val="all" role="tab" aria-selected="${f.cat === 'all'}">전체</button>
+        <button class="v20-chip ${f.cat === '_none' ? 'on' : ''}" data-act="set-filter" data-key="cat" data-val="_none" role="tab" aria-selected="${f.cat === '_none'}">미분류</button>
+        ${S.cats.map(c => `<button class="v20-chip ${f.cat === c.id ? 'on' : ''}" data-act="set-filter" data-key="cat" data-val="${c.id}" role="tab" aria-selected="${f.cat === c.id}">${esc((c.icon ? c.icon + ' ' : '') + c.name)}</button>`).join('')}
+      </div>
+      <span class="v20-chip-fade" aria-hidden="true">›</span>
+    </div>
     <div id="tx-results">${txResultsHTML()}</div>${bulkBarHTML('tx')}`;
   }
+
+  // v20 ⑩: 카테고리 칩이 오른쪽으로 더 넘칠 때만 페이드 + › 힌트를 보여준다.
+  function updateChipFade() {
+    const cr = $('#v20-cat-chips'), wrap = $('#v20-cat-chip-wrap');
+    if (!cr || !wrap) return;
+    wrap.classList.toggle('has-more', cr.scrollWidth - cr.clientWidth - cr.scrollLeft > 4);
+  }
+  function bindChipScroll() {
+    const cr = $('#v20-cat-chips');
+    if (!cr) return;
+    cr.addEventListener('scroll', updateChipFade, { passive: true });
+    updateChipFade();
+  }
+  window.addEventListener('resize', updateChipFade);
 
   /* ═══════════════ assets ═══════════════ */
   function accRowHTML(a) {
@@ -2302,15 +2350,31 @@
   }
 
   /* ═══════════════ settings ═══════════════ */
+  let settingsSecret = {}; // 민감 정보 원문은 JS 메모리에만 두고 DOM 에는 [보기] 때만 넣는다 (v20)
   function settingsHTML() {
     const webhookUrl = CFG.url + CFG.functionsPath + 'ingest_notification';
     const secret = (S.me && S.me.webhook_secret) || '';
-    const headersText = `apikey: ${CFG.key}\nContent-Type: application/json`;
+    const apikey = CFG.key;
+    const headersText = `apikey: ${apikey}\nContent-Type: application/json`;
     const bodyTemplate = JSON.stringify({
       p_secret: secret, p_title: '{not_title}', p_body: '{notification}',
       p_app: '{not_app_name}', p_package: '{not_app_package}',
     }, null, 2);
-    const curlCmd = `curl -X POST '${webhookUrl}' \\\n  -H 'apikey: ${CFG.key}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"p_secret":"${secret}","p_title":"신한카드","p_body":"홍길동님 12,000원 일시불 승인 스타벅스 12/21 14:30","p_app":"신한카드"}'`;
+    const curlCmd = [
+      `curl -X POST '${webhookUrl}' \\`,
+      `  -H 'apikey: ${apikey}' \\`,
+      `  -H 'Content-Type: application/json' \\`,
+      `  -d '{"p_secret":"${secret}","p_title":"신한카드","p_body":"홍길동님 12,000원 일시불 승인 스타벅스 12/21 14:30","p_app":"신한카드"}'`,
+    ].join('\n');
+    const MASK = LedgerV20.MASK;
+    settingsSecret = { secret, apikey, headers: headersText, body: bodyTemplate, curl: curlCmd };
+    const maskedMap = {
+      secret: MASK, apikey: MASK,
+      headers: `apikey: ${MASK}\nContent-Type: application/json`,
+      body: bodyTemplate.split(secret || '\u0000').join(MASK).split(apikey).join(MASK),
+      curl: curlCmd.split(secret || '\u0000').join(MASK).split(apikey).join(MASK),
+    };
+    const sb = (key, kind) => LedgerV20.secretBlockHTML(key, kind, settingsSecret[key], maskedMap[key], !!S.reveal[key]);
     const cm = catMap();
     return `
     <div class="page-head"><div><div class="page-title">설정</div><div class="page-sub">예산·고정 템플릿·PWA·MacroDroid 웹훅·PIN·카테고리·자동 분류</div></div></div>
@@ -2321,30 +2385,30 @@
       ${pwaSettingsCardHTML()}
       ${localSettingsCardHTML()}
       ${syncSettingsCardHTML()}
-      <section class="card">
-        <div class="card-head"><h3 class="card-title">📲 MacroDroid 결제 알림 자동입력</h3><span class="mini-badge date">웹훅</span></div>
-        <div class="field"><label>웹훅 URL (POST)</label>
+      <section class="card" id="webhook-card">
+        <div class="card-head"><h3 class="card-title">📲 자동 등록 연동 · MacroDroid 결제 알림</h3><span class="mini-badge date">민감 정보 가림</span></div>
+        <p class="hint" style="margin-bottom:10px">🔒 앱 키·알림 비밀번호는 <b>••••••••</b>로 가려져 있어요. <b>보기</b>를 누를 때만 이 화면에 보여요.</p>
+        <div class="field"><label>알림을 받을 주소 (웹훅 URL)</label>
           <div class="link-box"><code id="wh-url">${esc(webhookUrl)}</code><button class="btn btn-sm" data-act="copy" data-val="${esc(webhookUrl)}">복사</button></div>
         </div>
-        <div class="field"><label>HTTP 헤더</label>
-          <div class="code-row"><pre class="code-block" style="max-height:none">${esc(headersText)}</pre><button class="btn btn-sm" data-act="copy" data-val="${esc(headersText)}">복사</button></div>
-        </div>
-        <div class="field"><label>본문 (Content-Type: application/json)</label>
-          <div class="code-row"><pre class="code-block" id="wh-body">${esc(bodyTemplate)}</pre><button class="btn btn-sm" data-act="copy" data-val="${esc(bodyTemplate)}">복사</button></div>
-        </div>
+        <div class="field"><label>앱 키 (apikey)</label>${sb('apikey', 'code')}</div>
+        <div class="field"><label>알림 비밀번호 (webhook_secret)</label>${sb('secret', 'code')}</div>
+        <div class="field"><label>요청 정보 (헤더)</label>${sb('headers', 'block')}</div>
+        <div class="field"><label>본문 예시 (JSON)</label>${sb('body', 'block')}</div>
+        <details style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-size:13px;color:var(--sub);font-weight:700">컴퓨터에서 시험해 보기 (curl)</summary>
+          <div style="margin-top:8px">${sb('curl', 'block')}</div>
+        </details>
         <div class="field"><label>MacroDroid 설정 3단계</label>
           <ol class="steps">
-            <li><b>트리거 추가</b> — 새 매크로에서 트리거 <b>알림 수신(Notification Received)</b>을 추가하고, 카드사 앱(신한·국민·현대·삼성·하나·롯데·우리 등)·간편결제 앱(토스·카카오페이·네이버페이)·은행 앱(국민·신한·토스뱅크·카카오뱅크 등)을 선택하세요. 앱마다 트리거를 여러 개 추가해도 돼요.</li>
-            <li><b>동작 추가 → 웹훅(HTTP 요청)</b> — 방식 <b>POST</b>, URL은 위 주소, 헤더에 <code>apikey</code>·<code>Content-Type</code>를 넣고, 본문(JSON)에 위 내용을 붙여넣으세요. <code>{not_title}</code>·<code>{notification}</code>·<code>{not_app_name}</code>·<code>{not_app_package}</code>는 MacroDroid 매직텍스트라 실행할 때 실제 알림 내용으로 바뀝니다.</li>
-            <li><b>저장 후 실제 결제·입금 알림으로 확인</b> — 이 앱의 <b>알림 확인함</b>에 자동으로 들어와요. 카테고리를 고르고 <b>이 가맹점 기억하기</b>를 체크하면 같은 가맹점은 다음부터 자동 분류돼요. 계좌·카드의 <b>키워드</b>(예: 신한카드, 1234)를 넣어야 해당 계좌로 자동 매칭돼요.</li>
+            <li><b>트리거 추가</b> — 새 매크로에서 트리거 <b>알림 수신(Notification Received)</b>을 추가하고 카드사 앱(신한·국민·현대·삼성·하나·롯데·우리 등)·간편결제 앱(토스·카카오페이·네이버페이)·은행 앱(국민·신한·토스뱅크·카카오뱅크 등)을 선택하세요. 앱마다 트리거를 여러 개 추가해도 돼요.</li>
+            <li><b>동작 추가 → HTTP 요청(POST)</b> — 주소는 위 '알림을 받을 주소', 헤더·본문은 위 [보기]로 확인해 붙여넣으세요. <code>{not_title}</code>·<code>{notification}</code>·<code>{not_app_name}</code>·<code>{not_app_package}</code>는 MacroDroid 매직텍스트라 실행할 때 실제 알림 내용으로 바뀝니다.</li>
+            <li><b>실제 결제·입금 알림으로 확인</b> — 이 앱의 <b>알림 확인함</b>에 자동으로 들어와요. 카테고리를 고르고 <b>이 가맹점 기억하기</b>를 체크하면 같은 가맹점은 다음부터 자동 분류돼요. 계좌·카드의 <b>키워드</b>(예: 신한카드, 1234)를 넣어야 해당 계좌로 자동 매칭돼요.</li>
           </ol>
         </div>
-        <details style="margin-bottom:12px">
-          <summary style="cursor:pointer;font-size:13px;color:var(--sub);font-weight:700">curl로 테스트하기</summary>
-          <div class="code-row" style="margin-top:8px"><pre class="code-block">${esc(curlCmd)}</pre><button class="btn btn-sm" data-act="copy" data-val="${esc(curlCmd)}">복사</button></div>
-        </details>
-        <div class="field"><label>webhook_secret 변경 (8자 이상)</label>
-          <div class="link-box"><input class="input" id="new-secret" style="flex:1;min-width:200px;height:42px;border-radius:12px" value="${esc(secret)}"><button class="btn btn-sm btn-primary" data-act="save-secret">저장</button></div>
+        <div class="field"><label>알림 비밀번호 바꾸기 (8자 이상)</label>
+          <div class="link-box"><input class="input" id="new-secret" type="password" autocomplete="new-password" placeholder="바꿀 때만 새 비밀번호 입력" style="flex:1;min-width:200px;height:42px;border-radius:12px"><button class="btn btn-sm btn-primary" data-act="save-secret">저장</button></div>
+          <p class="hint" style="margin-top:6px">지금 쓰는 비밀번호는 화면에 적혀 있지 않아요. 바꿀 때만 새로 입력하면 돼요.</p>
         </div>
       </section>
 
@@ -2391,7 +2455,11 @@
         <p style="font-size:13px;color:var(--sub);margin-bottom:12px">이 브라우저에서 로그아웃합니다. 다시 들어올 때 개인 PIN을 물어요.</p>
         <button class="btn btn-danger btn-sm" data-act="logout">로그아웃</button>
       </section>
-    </div>`;
+
+      ${LedgerV20.v20SettingsCardHTML()}
+    </div>
+
+    ${LedgerV20.dangerZoneHTML()}`;
   }
 
   /* ═══════════════ modals ═══════════════ */
@@ -2410,6 +2478,7 @@
     let html = '';
     if (m.type === 'tx') html = txModalHTML(m);
     else if (m.type === 'acc') html = accModalHTML(m);
+    else if (m.type === 'goal') html = LedgerV20.goalModalHTML(m);
     else if (m.type === 'import') html = importModalHTML();
     else if (m.type === 'cardPref') html = cardPrefModalHTML(m);
     else if (m.type === 'tpl') html = tplModalHTML(m);
@@ -2450,6 +2519,9 @@
     const allCatOpts = `<option value="">미분류</option>` + ['expense', 'income'].map(k => `<optgroup label="${k === 'expense' ? '지출 카테고리' : '수입 카테고리'}">${S.cats.filter(c => c.kind === k).map(c => `<option value="${c.id}" ${t.category_id === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`).join('')}</optgroup>`).join('');
     const accOpts = sel => `<option value="">선택</option>` + live.map(a => `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.name)} (${KIND_LABEL[a.kind] || a.kind})</option>`).join('');
     const monthsList = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24, 36];
+    const bizSt = window.LedgerV20 ? LedgerV20.bizState({ id: t.id, merchant: t.merchant }) : 'none';
+    const bizChecked = bizSt === 'biz' || bizSt === 'suggest';
+    const bizHint = bizSt === 'suggest' ? '이 가맹점은 사업 경비로 기억돼 있어서 자동으로 표시했어요' : (bizSt === 'biz' ? '사업 경비로 표시된 거래예요' : '세금 신고용 경비 — 체크하면 다음부터 같은 가맹점에도 제안해요');
     return `<div class="modal-backdrop" data-act="modal-backdrop">
       <div class="modal" role="dialog" aria-modal="true" aria-label="${isEdit ? '거래 수정' : '거래 추가'}">
         <div class="modal-head"><h3 class="modal-title">${isEdit ? '거래 수정' : '거래 추가'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
@@ -2476,6 +2548,7 @@
           <div class="field"><label>메모</label><input class="input" id="tx-memo" placeholder="메모 (선택)" value="${esc(t.memo || '')}"></div>
           ${isEdit ? `<label class="check" style="margin-top:2px"><input type="checkbox" id="tx-canceled" ${isTxCanceled(t) ? 'checked' : ''}> 취소된 거래로 표시</label>` : ''}
           ${isEdit && type === 'expense' ? `<label class="check" style="margin-top:10px;flex-wrap:wrap"><input type="checkbox" id="tx-exclude" ${isTxExcluded(t.id) ? 'checked' : ''}> 카드 실적에서 제외 <span class="hint-inline">(이 기기 저장 · 결제 예정액은 포함)</span></label>` : ''}
+          ${type !== 'transfer' ? `<div class="field v20-biz-field" id="tx-biz-row"><label class="check v20-biz-check"><input type="checkbox" id="tx-biz" ${bizChecked ? 'checked' : ''}> 🧾 사업 경비로 표시</label><div class="v20-biz-hint" id="tx-biz-hint">${esc(bizHint)}</div></div>` : ''}
           <div class="modal-foot">
             ${isEdit ? `<button class="btn btn-danger" data-act="tx-delete" data-id="${t.id}">삭제</button>` : ''}
             <span class="spacer"></span>
@@ -2493,6 +2566,7 @@
     show('tx-to-row', type === 'transfer');
     show('tx-months-row', type === 'expense');
     show('tx-cat-row', type !== 'transfer');
+    show('tx-biz-row', type !== 'transfer');
     const lbl = $('#tx-acc-label'); if (lbl) lbl.textContent = type === 'transfer' ? '보내는 계좌' : '계좌·카드';
     if (type === 'transfer') { const m = $('#tx-months'); if (m) m.value = '1'; }
   }
@@ -2687,6 +2761,10 @@
       : await rpc('ledger_tx_add', { p_token: S.token, p_tx: payload });
     if (!r.ok) throw new Error(r.error || '저장에 실패했어요');
     if (id) { const ex = $('#tx-exclude'); if (ex) setTxExcluded(id, ex.checked); }
+    // v20: 사업 경비 표시 (같은 가맹점은 기억해서 다음 거래에 자동 제안)
+    const txId = id || (r.tx && r.tx.id) || null;
+    const bizCb = $('#tx-biz');
+    if (txId && type !== 'transfer' && bizCb && window.LedgerV20) LedgerV20.setBiz(txId, bizCb.checked, payload.merchant);
     closeModal(); toast(id ? '거래를 수정했어요' : '거래를 추가했어요');
     await loadAll(); render();
   }
@@ -2830,12 +2908,36 @@
   }
 
   let acting = false;
+  // v20: 사업 경비만 연도별 CSV (읽기 RPC 1회, UTF-8 BOM)
+  async function exportV20BizCsv(year) {
+    const y = Number(year) || Number(todayKST().slice(0, 4));
+    const from = new Date(`${y}-01-01T00:00:00+09:00`).toISOString();
+    const to = new Date(`${y + 1}-01-01T00:00:00+09:00`).toISOString();
+    const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
+    const all = r.transactions || [];
+    const rows = all.filter(t => !isTxCanceled(t) && LedgerV20.isBiz(t)).sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
+    if (!rows.length) { toast(`${y}년에 사업 경비로 표시한 거래가 없어요`, true); return; }
+    const csv = LedgerV20.bizCsv(rows, { accMap: accMap(), catMap: catMap() });
+    downloadBlob(`사업경비_${y}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    toast(`사업 경비 ${rows.length}건을 CSV로 내보냈어요`);
+  }
+  async function handleV20File(file) {
+    let obj;
+    try { obj = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+    catch (e) { toast('JSON 파일을 읽지 못했어요', true); return; }
+    if (!obj || obj.app !== 'household-ledger-v20' || !obj.data) { toast('가계부 v20 설정 백업 파일이 아니에요', true); return; }
+    if (!confirm('이 브라우저의 v20 추가 설정(고정비·목표·사업 경비 표시)을 불러온 내용으로 바꿀까요?')) return;
+    try { LedgerV20.importObj(obj); } catch (e) { toast('불러오기에 실패했어요', true); return; }
+    toast('v20 설정을 불러왔어요'); render();
+  }
   const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'cat-quick-add', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
       case 'tab': {
-        S.tab = safeTab(el.dataset.tab); closeModal(); render(); window.scrollTo(0, 0); break;
+        const nextTab = safeTab(el.dataset.tab);
+        if (S.tab === 'settings' && nextTab !== 'settings') S.reveal = {}; // 민감 정보 보기는 설정을 떠나면 다시 가림
+        S.tab = nextTab; closeModal(); render(); window.scrollTo(0, 0); break;
       }
       case 'month-prev': S.month = addMonth(S.month, -1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'month-next': S.month = addMonth(S.month, 1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
@@ -3287,6 +3389,97 @@
         render();
         break;
       }
+      /* ── v20: 쓸 수 있는 돈 토글 · 고정비 · 목표 · 사업 경비 · 설정 마스킹 · 위험 영역 ── */
+      case 'v20-toggle-biz': LedgerV20.setExcludeBiz(!LedgerV20.excludeBizOn()); render(); break;
+      case 'v20-drill': {
+        const id = el.dataset.cat;
+        LedgerV20.ui.drill = (LedgerV20.ui.drill === id) ? null : id;
+        render();
+        if (LedgerV20.ui.drill) { const p = $('#v20-drill-panel'); if (p && p.scrollIntoView) p.scrollIntoView({ block: 'nearest' }); }
+        break;
+      }
+      case 'v20-fx-filter': LedgerV20.ui.fixedFilter = el.dataset.val === 'subs' ? 'subs' : 'all'; render(); break;
+      case 'v20-fx-add': {
+        const name = (($('#v20-fx-name') || {}).value || '').trim();
+        const amt = Number(($('#v20-fx-amount') || {}).value);
+        const kind = (($('#v20-fx-kind') || {}).value) === 'subscription' ? 'subscription' : 'fixed';
+        if (!name) { toast('고정비 이름을 입력해 주세요', true); break; }
+        if (!amt || amt <= 0) { toast('월 금액을 입력해 주세요', true); break; }
+        LedgerV20.addFixed({ name, amount: amt, kind });
+        toast(`${name} ${won(amt)}을 ${kind === 'subscription' ? '구독' : '고정 지출'}에 추가했어요`);
+        render();
+        break;
+      }
+      case 'v20-fx-del': {
+        const f = LedgerV20.fixedList().find(x => x.id === el.dataset.id); if (!f) break;
+        if (!confirm(`'${f.name}'을(를) 고정비에서 뺄까요?`)) break;
+        LedgerV20.delFixed(f.id); render();
+        break;
+      }
+      case 'v20-goal-add': openModal({ type: 'goal', goal: null }); break;
+      case 'v20-goal-suggest': {
+        const sug = LedgerV20.emergencySuggest((S.trend && S.trend.tx) || S.tx, todayKST());
+        openModal({ type: 'goal', goal: sug });
+        break;
+      }
+      case 'v20-goal-edit': {
+        const g = LedgerV20.goals().find(x => x.id === el.dataset.id); if (!g) break;
+        openModal({ type: 'goal', goal: Object.assign({}, g) });
+        break;
+      }
+      case 'v20-goal-save': {
+        const id = el.dataset.id || null;
+        const name = (($('#v20-goal-name') || {}).value || '').trim();
+        const target = Number(($('#v20-goal-target') || {}).value);
+        const deadline = (($('#v20-goal-deadline') || {}).value) || '';
+        const kind = (($('#v20-goal-kind') || {}).value) || 'saving';
+        if (!name) { toast('목표 이름을 입력해 주세요', true); break; }
+        if (!target || target <= 0) { toast('목표 금액을 입력해 주세요', true); break; }
+        if (id) { LedgerV20.updateGoal(id, { name, target, deadline, kind }); toast('목표를 수정했어요'); }
+        else { LedgerV20.addGoal({ name, target, deadline, kind }); toast('목표를 만들었어요'); }
+        S.modal = null; renderModal(); render();
+        break;
+      }
+      case 'v20-goal-del': {
+        const g = LedgerV20.goals().find(x => x.id === el.dataset.id); if (!g) break;
+        if (!confirm(`'${g.name}' 목표를 삭제할까요?\n배분 기록도 함께 지워져요.`)) break;
+        LedgerV20.delGoal(g.id);
+        if (S.modal) { S.modal = null; renderModal(); }
+        toast('목표를 삭제했어요'); render();
+        break;
+      }
+      case 'v20-alloc': {
+        const gid = el.dataset.id;
+        const inp = $('#v20-alloc-amt-' + gid);
+        const amt = Number(inp ? inp.value : 0);
+        if (!amt || amt <= 0) { toast('넣을 금액을 입력해 주세요', true); break; }
+        const a = LedgerV20.addAlloc(gid, amt, todayKST());
+        if (!a) { toast('배분에 실패했어요', true); break; }
+        toast(`${won(amt)}을 목표에 넣었어요`); render();
+        break;
+      }
+      case 'v20-alloc-del': {
+        if (!confirm('이 배분 기록을 지울까요?')) break;
+        LedgerV20.delAlloc(el.dataset.id, el.dataset.aid); render();
+        break;
+      }
+      case 'v20-biz-csv': await exportV20BizCsv(($('#v20-biz-year') || {}).value); break;
+      case 'v20-reveal': S.reveal[el.dataset.key] = !S.reveal[el.dataset.key]; render(); break;
+      case 'v20-copy-secret': await copyText(settingsSecret[el.dataset.key] || ''); break;
+      case 'v20-json-export': {
+        const data = LedgerV20.jsonBackup();
+        downloadBlob(`가계부-v20설정-${todayKST().replace(/-/g, '')}.json`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        toast('v20 추가 설정을 JSON으로 내보냈어요');
+        break;
+      }
+      case 'v20-reset': LedgerV20.ui.confirmReset = true; render(); break;
+      case 'v20-reset-cancel': LedgerV20.ui.confirmReset = false; render(); break;
+      case 'v20-reset-confirm': LedgerV20.reset(); LedgerV20.ui.confirmReset = false; toast('v20 추가 설정을 초기화했어요 (거래·계좌·예산은 그대로)'); render(); break;
+      case 'v20-goto-cats': {
+        S.tab = 'settings'; render();
+        { const c = $('#cat-manage-card'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'start' }); }
+        break;
+      }
       default: break;
     }
   }
@@ -3530,6 +3723,7 @@
       }
       else if (k === 'import-account') { S.importState.accountId = el.value; renderModal(); }
       else if (k === 'prefs-file') { const f = el.files && el.files[0]; el.value = ''; if (f) await handlePrefsFile(f); }
+      else if (k === 'v20-file') { const f = el.files && el.files[0]; el.value = ''; if (f) await handleV20File(f); }
       else if (k === 'tpl-type') { syncTplCat(); }
     } catch (e) { handleErr(e); }
   });
@@ -3538,7 +3732,17 @@
     if (ev.target && ev.target.id === 'tx-merchant') {
       const slot = $('#tx-suggest-slot');
       if (slot) slot.innerHTML = suggestChipHTML(ev.target.value, { for: 'tx-modal' });
+      // v20: 기억된 사업 경비 가맹점이면 자동으로 체크를 제안한다.
+      const cb = $('#tx-biz'), hint = $('#tx-biz-hint');
+      if (cb && window.LedgerV20) {
+        const bs = LedgerV20.bizState({ merchant: ev.target.value });
+        if (bs === 'suggest' && !cb.checked && !cb.dataset.touched) {
+          cb.checked = true;
+          if (hint) hint.textContent = '이 가맹점은 사업 경비로 기억돼 있어서 자동으로 표시했어요';
+        }
+      }
     }
+    if (ev.target && ev.target.id === 'tx-biz') ev.target.dataset.touched = '1';
     const el = ev.target.closest('[data-input]');
     if (!el) return;
     if (el.dataset.input === 'f-q') {
@@ -4059,7 +4263,8 @@
           </label>
           ${st.error ? `<div class="auth-err" style="text-align:center">${esc(st.error)}</div>` : ''}
           ${!S.accounts.some(a => !a.archived) ? `<p style="margin-top:14px;font-size:13px;color:var(--red);text-align:center">먼저 <b>자산·대출</b> 탭에서 명세서를 가져올 카드·계좌를 추가해 주세요.</p>` : ''}
-          <p style="margin-top:14px;font-size:12.5px;color:var(--muted);line-height:1.6">· 같은 계좌·날짜·금액·가맹점 거래는 중복으로 다시 들어가지 않아요.<br>· 이미 등록한 가맹점은 자동 분류되고, 모르는 가맹점은 <b>알림 확인함</b>에 쌓여요.<br>· 할부 문구(예: 3개월 할부)는 할부 내역으로 자동 생성돼요.</p>
+          <p class="v20-import-tip">💡 처음엔 <b>최근 3개월</b>부터 가져오시면 평균 수입·고정비가 바로 잡혀요.</p>
+          <p style="margin-top:10px;font-size:12.5px;color:var(--muted);line-height:1.6">· 같은 계좌·날짜·금액·가맹점 거래는 중복으로 다시 들어가지 않아요.<br>· 이미 등록한 가맹점은 자동 분류되고, 모르는 가맹점은 <b>알림 확인함</b>에 쌓여요.<br>· 할부 문구(예: 3개월 할부)는 할부 내역으로 자동 생성돼요.</p>
         </div>
       </div></div>`;
     }
