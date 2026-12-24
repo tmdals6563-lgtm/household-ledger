@@ -42,6 +42,124 @@
     return `5회 연속 틀려서 약 ${mins}분 뒤 다시 시도할 수 있어요`;
   }
 
+  /* ═══════════════ local prefs (localStorage) ═══════════════
+     DB 스키마를 바꾸지 않고 월 목표 예산·카드 목표 실적·결제일 보완값·
+     실적 제외 목록·고정 템플릿을 이 기기에만 저장한다. */
+  const PREF_KEY = 'ledger.prefs.v1';
+  function defaultPrefs() {
+    return { v: 1, budget: 0, cardSettings: {}, excludeIds: [], templates: [], tplDone: {}, installDismissed: false };
+  }
+  function sanitizeTemplate(v) {
+    if (!v || typeof v !== 'object') return null;
+    const type = v.type === 'income' ? 'income' : 'expense';
+    const amount = Math.round(Number(v.amount) || 0);
+    const day = Math.min(31, Math.max(1, Math.round(Number(v.day) || 1)));
+    const name = String(v.name != null ? v.name : (v.merchant || '')).trim().slice(0, 80);
+    if (!name || amount <= 0) return null;
+    return {
+      id: String(v.id || ('tpl_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7))),
+      type, name, amount, day,
+      categoryId: v.categoryId ? String(v.categoryId) : '',
+      accountId: v.accountId ? String(v.accountId) : '',
+      memo: v.memo ? String(v.memo).trim().slice(0, 120) : '',
+    };
+  }
+  function sanitizePrefs(raw) {
+    const p = defaultPrefs();
+    if (!raw || typeof raw !== 'object') return p;
+    const b = Number(raw.budget);
+    if (isFinite(b) && b > 0) p.budget = Math.round(b);
+    if (raw.cardSettings && typeof raw.cardSettings === 'object') {
+      for (const [k, v] of Object.entries(raw.cardSettings)) {
+        if (!v || typeof v !== 'object') continue;
+        const t = Number(v.target), d = Number(v.payDay);
+        const o = {};
+        if (isFinite(t) && t > 0) o.target = Math.round(t);
+        if (isFinite(d) && d >= 1 && d <= 31) o.payDay = Math.round(d);
+        if (Object.keys(o).length) p.cardSettings[String(k)] = o;
+      }
+    }
+    if (Array.isArray(raw.excludeIds)) p.excludeIds = Array.from(new Set(raw.excludeIds.map(String).filter(Boolean)));
+    if (Array.isArray(raw.templates)) p.templates = raw.templates.slice(0, 200).map(sanitizeTemplate).filter(Boolean);
+    if (raw.tplDone && typeof raw.tplDone === 'object') {
+      for (const [k, arr] of Object.entries(raw.tplDone)) {
+        if (Array.isArray(arr)) p.tplDone[String(k)] = Array.from(new Set(arr.map(String).filter(s => /^\d{4}-\d{2}$/.test(s))));
+      }
+    }
+    p.installDismissed = !!raw.installDismissed;
+    return p;
+  }
+  function loadPrefs() {
+    try { return sanitizePrefs(JSON.parse(localStorage.getItem(PREF_KEY) || 'null')); }
+    catch (e) { return defaultPrefs(); }
+  }
+  function savePrefs() {
+    try { localStorage.setItem(PREF_KEY, JSON.stringify(S.prefs)); } catch (e) { }
+  }
+  function exportablePrefs() {
+    const p = S.prefs;
+    return { budget: p.budget || 0, cardSettings: p.cardSettings || {}, excludeIds: p.excludeIds || [], templates: p.templates || [], tplDone: p.tplDone || {} };
+  }
+  function isTxExcluded(id) { return !!id && S.prefs.excludeIds.includes(String(id)); }
+  function setTxExcluded(id, excluded) {
+    const sid = String(id);
+    const has = S.prefs.excludeIds.includes(sid);
+    if (excluded && !has) S.prefs.excludeIds.push(sid);
+    else if (!excluded && has) S.prefs.excludeIds = S.prefs.excludeIds.filter(x => x !== sid);
+    savePrefs();
+  }
+  function downloadBlob(filename, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  // 추이 막대 라벨 — 단위 만원(범례에 표기), 좁은 모바일에서 겹치지 않게 숫자만 짧게
+  function shortTrend(n) {
+    n = Math.round(num(n));
+    if (n <= 0) return '0';
+    if (n >= 100000000) { const eok = n / 100000000; return (eok >= 10 ? Math.round(eok) : Math.round(eok * 10) / 10) + '억'; }
+    const man = n / 10000;
+    if (man >= 1) return String(man >= 100 ? Math.round(man) : Math.round(man * 10) / 10);
+    const man1 = Math.round(man * 10) / 10;
+    return man1 > 0 ? String(man1) : '0';
+  }
+  function nextPayInfo(payDay) {
+    const pd = Math.round(num(payDay));
+    if (!(pd >= 1 && pd <= 31)) return null;
+    const today = todayKST();
+    const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), d = Number(today.slice(8, 10));
+    const make = (yy, mm) => {
+      const dim = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+      return Date.UTC(yy, mm - 1, Math.min(pd, dim));
+    };
+    const todayUTC = Date.UTC(y, m - 1, d);
+    let target = make(y, m);
+    if (target < todayUTC) {
+      const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+      target = make(ny, nm);
+    }
+    const diff = Math.round((target - todayUTC) / 86400000);
+    return { date: new Date(target).toISOString().slice(0, 10), diff };
+  }
+  function ddayLabel(dday) {
+    if (!dday) return '';
+    return dday.diff === 0 ? 'D-DAY' : 'D-' + dday.diff;
+  }
+
+  /* ═══════════════ PWA helpers ═══════════════ */
+  let deferredInstall = null;
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function isIOSSafari() {
+    const ua = navigator.userAgent || '';
+    const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|Chrome/.test(ua);
+  }
+  function installAvailable() { return !isStandalone() && (!!deferredInstall || isIOSSafari()); }
+
   class AuthError extends Error { }
 
   async function rpc(fn, args) {
@@ -88,6 +206,8 @@
     ready: false, status: null,
     token: null, tab: 'dashboard', month: nowMonthKST(),
     accounts: [], cats: [], rules: [], installments: [], tx: [], review: [], me: null,
+    trend: null, prefs: loadPrefs(), offline: false,
+    tplFromList: false, installForce: false,
     filters: { type: 'all', account: 'all', cat: 'all', q: '' },
     modal: null, importState: null,
     loginErr: '', loginBusy: false,
@@ -122,17 +242,26 @@
 
   /* ═══════════════ boot ═══════════════ */
   async function boot() {
+    S.offline = false;
     const saved = localStorage.getItem('ledger.token.v1');
     if (saved) {
+      let s = null;
       try {
-        const s = await rpc('ledger_session', { p_token: saved });
-        if (s && s.ok && s.scope === 'owner') {
+        s = await rpc('ledger_session', { p_token: saved });
+      } catch (e) {
+        // 세션 확인 중 네트워크 오류(오프라인) → 토큰은 유지하고 연결 안내 화면을 보여준다
+        if (!(e instanceof AuthError)) { S.ready = true; S.offline = true; render(); return; }
+      }
+      if (s && s.ok && s.scope === 'owner') {
+        try {
           S.token = saved;
           await loadAll();
           S.ready = true; render();
           return;
+        } catch (e2) {
+          if (!(e2 instanceof AuthError)) { S.token = null; S.ready = true; S.offline = true; render(); return; }
         }
-      } catch (e) { /* fall through */ }
+      }
       localStorage.removeItem('ledger.token.v1');
     }
     try { S.status = await rpc('ledger_status'); }
@@ -155,18 +284,49 @@
     S.rules = rules.rules || [];
     S.installments = inst.installments || [];
     S.review = rev.transactions || [];
-    await loadMonth();
+    S.trend = null;
+    await Promise.all([loadMonth(), loadTrend()]);
   }
   async function loadMonth() {
     const { from, to } = monthRange(S.month);
     const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
     S.tx = r.transactions || [];
   }
+  async function loadTrend() {
+    const end = S.month;
+    const start = addMonth(end, -5);
+    const from = monthRange(start).from, to = monthRange(end).to;
+    const months = []; for (let i = 0; i < 6; i++) months.push(addMonth(start, i));
+    try {
+      const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
+      const list = r.transactions || [];
+      const by = {}; months.forEach(m => { by[m] = { exp: 0, inc: 0 }; });
+      for (const t of list) {
+        if (!t || t.canceled || t.type === 'transfer') continue;
+        const m = dateKey(t.occurred_at).slice(0, 7);
+        if (!by[m]) continue;
+        if (t.type === 'expense') by[m].exp += num(t.amount);
+        else if (t.type === 'income') by[m].inc += num(t.amount);
+      }
+      S.trend = {
+        end,
+        months: months.map(m => ({ month: m, exp: by[m].exp, inc: by[m].inc })),
+        expTotal: sum(months.map(m => by[m].exp)), incTotal: sum(months.map(m => by[m].inc)),
+        error: false,
+      };
+    } catch (e) {
+      if (e instanceof AuthError) throw e;
+      S.trend = {
+        end, months: months.map(m => ({ month: m, exp: 0, inc: 0 })), expTotal: 0, incTotal: 0, error: true,
+      };
+    }
+  }
 
   /* ═══════════════ render: root ═══════════════ */
   function render() {
     const app = $('#app');
     if (!S.ready) { app.innerHTML = `<div class="loading"><div class="spinner"></div>불러오는 중…</div>`; return; }
+    if (S.offline) { renderOffline(app); return; }
     if (!S.token) { renderAuth(app); renderModal(); return; }
     S.tab = safeTab(S.tab);
     app.innerHTML = shellHTML();
@@ -208,6 +368,17 @@
         ${NAV.map(n => `<button class="${S.tab === n.id ? 'active' : ''}" data-act="tab" data-tab="${n.id}"><span class="ico">${n.icon}</span><span>${n.short}</span>${n.id === 'review' && S.review.length ? `<span class="badge">${S.review.length > 99 ? '99+' : S.review.length}</span>` : ''}</button>`).join('')}
       </nav>
     </div>`;
+  }
+
+  /* ═══════════════ offline screen ═══════════════ */
+  function renderOffline(app) {
+    app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+      <div class="auth-logo">📴</div><h1>오프라인 상태예요</h1>
+      <p class="auth-sub">인터넷에 연결되면 다시 시도해 주세요.<br>가계부 앱 화면은 오프라인에서도 열려요.</p>
+      <button class="btn btn-primary btn-block" data-act="retry-connection">다시 시도</button>
+      <div class="auth-links">개인 PIN·세션은 그대로 유지돼요</div>
+    </div></div>`;
+    renderModal();
   }
 
   /* ═══════════════ auth screen ═══════════════ */
@@ -306,6 +477,7 @@
     if (t.canceled) badges.push('<span class="mini-badge">취소</span>');
     if (t.needs_review) badges.push('<span class="mini-badge review">확인 필요</span>');
     if (t.is_date_shared) badges.push('<span class="mini-badge date">💙 데이트</span>');
+    if (isTxExcluded(t.id)) badges.push('<span class="mini-badge">실적 제외</span>');
     if (t.installment_months > 1 && t.type === 'expense') badges.push(`<span class="mini-badge inst">${t.installment_months}개월</span>`);
     return `<button class="tx-row ${t.canceled ? 'canceled' : ''}" data-act="edit-tx" data-id="${t.id}">
       <span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
@@ -392,6 +564,283 @@
     };
   }
 
+  /* ═══════════════ new feature render helpers ═══════════════ */
+  function budgetCardHTML(expense) {
+    const b = num(S.prefs.budget);
+    if (!b) {
+      return `<section class="card budget-card">
+        <div class="card-head"><h3 class="card-title">🎯 월 목표 예산</h3></div>
+        <div class="budget-empty"><span>아직 이번 달 예산을 정하지 않았어요.</span><button class="btn btn-sm btn-primary" data-act="tab" data-tab="settings">예산 설정하기</button></div>
+      </section>`;
+    }
+    const cur = S.month === nowMonthKST();
+    const expenseLbl = cur ? '이번 달 지출' : `${Number(S.month.slice(5))}월 지출`;
+    const pctRaw = expense / b * 100;
+    const pct = Math.round(pctRaw);
+    const state = pctRaw >= 100 ? 'over' : pctRaw >= 80 ? 'warn' : 'ok';
+    const remain = b - expense;
+    const statusTxt = state === 'over' ? `예산 초과 ${won(Math.abs(remain))}` : `남은 금액 ${won(remain)}`;
+    const icon = state === 'ok' ? '👍 ' : state === 'warn' ? '⚠️ ' : '🚨 ';
+    const stateTxt = state === 'warn' ? '주의 · ' : '';
+    return `<section class="card budget-card" id="budget-card-dash">
+      <div class="card-head"><h3 class="card-title">🎯 월 목표 예산</h3><button class="card-more" data-act="tab" data-tab="settings">예산 변경 →</button></div>
+      <div class="budget-top">
+        <div><span class="budget-k">${esc(expenseLbl)}</span><b class="num">${won(expense)}</b></div>
+        <div class="budget-goal"><span class="budget-k">월 목표 예산</span><b class="num">${won(b)}</b></div>
+        <span class="budget-pct ${state} num">${pct}%</span>
+      </div>
+      <div class="budget-bar ${state}" role="progressbar" aria-label="예산 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.max(0, pct))}"><span style="width:${Math.min(100, Math.max(2, pctRaw))}%"></span></div>
+      <div class="budget-foot ${state}"><b>${icon}${esc(stateTxt + statusTxt)}</b><span>${esc(monthLabel(S.month))} 기준 · 취소 거래 제외</span></div>
+    </section>`;
+  }
+
+  function cardPrefs(a) {
+    const cs = (S.prefs.cardSettings || {})[a.id] || {};
+    const accTarget = num(a.performance_target) || num(a.monthly_target) || num(a.target_amount) || 0;
+    const accPay = num(a.billing_day) || num(a.payment_day) || 0;
+    const target = num(cs.target) || accTarget;
+    const payDay = num(cs.payDay) || accPay;
+    return { target, payDay, accPay, hasLocal: !!(num(cs.target) || num(cs.payDay)) };
+  }
+  function computeCardPerf() {
+    const cards = S.accounts.filter(a => a.kind === 'card' && !a.archived);
+    const expenses = S.tx.filter(t => !t.canceled && t.type === 'expense');
+    const rows = cards.map(a => {
+      const list = expenses.filter(t => t.account_id === a.id);
+      const perf = sum(list.filter(t => !isTxExcluded(t.id)).map(t => t.amount));
+      const nextPay = sum(list.map(t => t.amount)); // 실적 제외 포함, 취소 자동 제외
+      const cp = cardPrefs(a);
+      const pctRaw = cp.target > 0 ? perf / cp.target * 100 : 0;
+      return {
+        acc: a, perf, nextPay, target: cp.target, payDay: cp.payDay, accPay: cp.accPay,
+        pctRaw, pct: Math.round(pctRaw), achieved: cp.target > 0 && perf >= cp.target,
+        remain: Math.max(0, cp.target - perf), dday: cp.payDay ? nextPayInfo(cp.payDay) : null,
+      };
+    });
+    const totalPerf = sum(rows.map(r => r.perf));
+    const totalTarget = sum(rows.map(r => r.target));
+    const totalNext = sum(rows.map(r => r.nextPay));
+    let nearest = null;
+    for (const r of rows) if (r.dday && (!nearest || r.dday.diff < nearest.dday.diff)) nearest = r;
+    return { rows, totalPerf, totalTarget, totalNext, totalPct: totalTarget > 0 ? Math.round(totalPerf / totalTarget * 100) : 0, nearest };
+  }
+  function perfRowHTML(r, compact) {
+    const a = r.acc;
+    const hasTarget = r.target > 0;
+    const barPct = hasTarget ? Math.min(100, Math.max(2, r.pctRaw)) : 0;
+    const barCls = r.achieved ? 'done' : (r.pctRaw >= 80 ? 'near' : '');
+    const targetTxt = hasTarget ? won(r.target) : '미설정';
+    const remainTxt = !hasTarget ? '목표 실적을 정하면 달성률을 보여드려요' : (r.achieved ? '🎉 달성!' : `남은 금액 ${won(r.remain)}`);
+    const ddayCls = r.dday ? (r.dday.diff === 0 ? 'today' : (r.dday.diff <= 3 ? 'soon' : '')) : '';
+    const payTxt = r.dday ? `결제일 ${r.payDay}일 · <b class="dday ${ddayCls}">${ddayLabel(r.dday)}</b>` : '결제일 미설정';
+    return `<div class="perf-row" data-card-id="${esc(a.id)}">
+      <div class="perf-top">
+        <div class="perf-name"><span class="acc-dot" style="background:${esc(a.color || '#3182f6')}"></span><span>${esc(a.name)}</span></div>
+        <span class="perf-pay">${payTxt}</span>
+      </div>
+      <div class="perf-line">
+        <span class="perf-k">실적</span><b class="num">${won(r.perf)}</b><span class="perf-sl">/ 목표 ${targetTxt}</span>
+        <span class="perf-pct ${barCls} num">${hasTarget ? r.pct + '%' : '—'}</span>
+      </div>
+      <div class="perf-bar ${barCls}"><span style="width:${barPct}%"></span></div>
+      <div class="perf-foot">
+        <span class="perf-remain ${r.achieved ? 'done' : ''}">${remainTxt}</span>
+        <span class="perf-next">다음 달 결제 예정 <b class="num">${won(r.nextPay)}</b></span>
+        ${compact ? '' : `<button class="btn btn-sm btn-ghost perf-edit" data-act="edit-card-pref" data-id="${esc(a.id)}">목표·결제일 설정</button>`}
+      </div>
+    </div>`;
+  }
+  function cardPerfSectionHTML() {
+    const cp = computeCardPerf();
+    if (!cp.rows.length) return '';
+    return `<section class="card perf-card" id="card-perf">
+      <div class="card-head"><h3 class="card-title">💳 카드 실적·결제 예정</h3><span class="card-more">${esc(monthLabel(S.month))} · 취소 제외</span></div>
+      <div class="perf-summary">
+        <div><span>전체 실적</span><b class="num">${won(cp.totalPerf)}</b></div>
+        <div><span>전체 목표</span><b class="num">${cp.totalTarget > 0 ? won(cp.totalTarget) : '미설정'}</b></div>
+        <div><span>전체 달성률</span><b class="num">${cp.totalTarget > 0 ? cp.totalPct + '%' : '—'}</b></div>
+        <div><span>다음 달 결제 예정 합계</span><b class="num">${won(cp.totalNext)}</b></div>
+      </div>
+      <div class="perf-list">${cp.rows.map(r => perfRowHTML(r, false)).join('')}</div>
+      <p class="hint" style="margin-top:12px">실적은 ${esc(monthLabel(S.month))} 카드 지출에서 취소 거래와 '실적 제외' 거래를 뺀 금액이에요. 다음 달 결제 예정액에는 실적 제외 거래도 포함돼요. 목표 실적·결제일 보완값은 이 기기(localStorage)에 저장돼요.</p>
+    </section>`;
+  }
+  function cardSummaryHTML() {
+    const cp = computeCardPerf();
+    if (!cp.rows.length) return '';
+    return `<section class="card perf-card" id="card-summary">
+      <div class="card-head"><h3 class="card-title">💳 카드 실적·결제 예정</h3><button class="card-more" data-act="tab" data-tab="assets">자산·대출에서 보기 →</button></div>
+      <div class="perf-summary mini">
+        <div><span>전체 실적 / 목표</span><b class="num">${won(cp.totalPerf)}${cp.totalTarget > 0 ? ` <small>/ ${won(cp.totalTarget)} · ${cp.totalPct}%</small>` : ' <small>· 목표 미설정</small>'}</b></div>
+        <div><span>다음 달 결제 예정 합계</span><b class="num">${won(cp.totalNext)}</b></div>
+      </div>
+      <div class="perf-list">${cp.rows.map(r => perfRowHTML(r, true)).join('')}</div>
+    </section>`;
+  }
+
+  function ymShort(m) { return m.slice(2, 4) + '.' + Number(m.slice(5)); }
+  function trendCardHTML() {
+    const tr = S.trend;
+    let body;
+    if (!tr) {
+      body = `<div class="empty" style="padding:26px 10px">6개월 추이를 불러오는 중…</div>`;
+    } else if (tr.error) {
+      body = `<div class="empty" style="padding:26px 10px">추이를 불러오지 못했어요 <button class="btn btn-sm" data-act="trend-retry" style="margin-left:6px">다시 시도</button></div>`;
+    } else {
+      const max = Math.max(1, ...tr.months.map(m => Math.max(m.exp, m.inc)));
+      const curM = nowMonthKST();
+      body = `<div class="trend-legend"><span><i class="dot exp"></i>지출</span><span><i class="dot inc"></i>수입</span><span class="trend-unit">단위: 만원</span></div>
+      <div class="trend-chart" role="img" aria-label="최근 6개월 지출·수입 추이">
+        ${tr.months.map(m => {
+        const eh = m.exp > 0 ? Math.max(5, Math.round(m.exp / max * 100)) : 0;
+        const ih = m.inc > 0 ? Math.max(5, Math.round(m.inc / max * 100)) : 0;
+        const isCur = m.month === S.month;
+        const tag = isCur ? (m.month === curM ? '이번 달' : '선택 달') : '';
+        return `<div class="trend-col ${isCur ? 'cur' : ''}" data-month="${m.month}" title="${esc(monthLabel(m.month))} 지출 ${won(m.exp)} · 수입 ${won(m.inc)}">
+            <div class="trend-bars">
+              <div class="trend-b"><span class="tv">${m.exp ? esc(shortTrend(m.exp)) : '0'}</span><div class="trk"><i class="exp ${m.exp ? '' : 'zero'}" style="height:${eh}%"></i></div></div>
+              <div class="trend-b"><span class="tv">${m.inc ? esc(shortTrend(m.inc)) : '0'}</span><div class="trk"><i class="inc ${m.inc ? '' : 'zero'}" style="height:${ih}%"></i></div></div>
+            </div>
+            <span class="trend-m">${Number(m.month.slice(5))}월${tag ? `<em>${tag}</em>` : ''}</span>
+          </div>`;
+      }).join('')}
+      </div>
+      <div class="trend-foot"><span>6개월 지출 <b class="num">${won(tr.expTotal)}</b></span><span>6개월 수입 <b class="num">${won(tr.incTotal)}</b></span></div>`;
+    }
+    const range = tr && tr.months && tr.months.length ? `${ymShort(tr.months[0].month)} ~ ${ymShort(tr.months[5].month)}` : '';
+    return `<section class="card trend-card" id="trend-card">
+      <div class="card-head"><h3 class="card-title">📈 최근 6개월 지출·수입</h3><span class="card-more">${esc(range)}</span></div>
+      ${body}
+    </section>`;
+  }
+
+  function isTplDone(id, month) {
+    const arr = S.prefs.tplDone[id];
+    return Array.isArray(arr) && arr.includes(month);
+  }
+  function markTplDone(id, month) {
+    const arr = Array.isArray(S.prefs.tplDone[id]) ? S.prefs.tplDone[id] : [];
+    if (!arr.includes(month)) arr.push(month);
+    S.prefs.tplDone[id] = arr;
+    savePrefs();
+  }
+  function tplById(id) { return S.prefs.templates.find(t => t.id === id); }
+  function templateRowHTML(t, opts) {
+    const month = nowMonthKST();
+    const done = isTplDone(t.id, month);
+    const cm = catMap(), am = accMap();
+    const cat = cm[t.categoryId], acc = am[t.accountId];
+    const accOk = !!(acc && !acc.archived);
+    const typeLbl = t.type === 'income' ? '수입' : '지출';
+    return `<div class="tpl-row" data-tpl-id="${esc(t.id)}">
+      <div class="tpl-main">
+        <div class="tpl-title"><span class="mini-badge ${t.type === 'income' ? 'date' : ''}">${typeLbl}</span> <b>${esc(t.name)}</b> <span class="tpl-amt num">${won(t.amount)}</span></div>
+        <div class="tpl-sub">매월 ${t.day}일${cat ? ` · ${esc((cat.icon ? cat.icon + ' ' : '') + cat.name)}` : ' · 미분류'} · ${acc ? esc(acc.name) + (acc.archived ? ' (보관됨)' : '') : '계좌 미지정'}${t.memo ? ` · ${esc(t.memo)}` : ''}</div>
+      </div>
+      <div class="tpl-actions">
+        ${done ? `<span class="mini-badge done" data-tpl-done="1">✓ 등록됨</span>` : `<button class="btn btn-sm btn-primary" data-act="tpl-reg-one" data-id="${esc(t.id)}" ${accOk ? '' : 'disabled'}>이번 달 등록</button>`}
+        <button class="icon-btn" data-act="tpl-edit" data-id="${esc(t.id)}" aria-label="템플릿 수정">✏️</button>
+        <button class="icon-btn" data-act="tpl-del" data-id="${esc(t.id)}" aria-label="템플릿 삭제">🗑️</button>
+      </div>
+    </div>`;
+  }
+  function templatesCardHTML() {
+    const month = nowMonthKST();
+    const list = S.prefs.templates;
+    const pending = list.filter(t => !isTplDone(t.id, month));
+    return `<section class="card" id="tpl-card">
+      <div class="card-head"><h3 class="card-title">🔁 고정 지출·수입 템플릿</h3><span class="card-more">${list.length}개</span></div>
+      <p class="hint">월세·구독료·급여처럼 매달 반복되는 거래를 저장해 두고 <b>이번 달 등록</b> 버튼 한 번으로 실제 거래에 추가해요. 템플릿과 등록 기록은 이 기기(localStorage)에만 저장돼요.</p>
+      <div class="tpl-toolbar">
+        <button class="btn btn-sm" data-act="tpl-add">+ 템플릿 추가</button>
+        <button class="btn btn-sm btn-primary" data-act="tpl-reg-all" ${pending.length ? '' : 'disabled'}>미등록 전체 이번 달 등록 (${pending.length}건)</button>
+      </div>
+      ${list.length ? `<div class="tpl-list">${list.map(t => templateRowHTML(t, { inModal: false })).join('')}</div>` : `<div class="empty" style="padding:22px 10px">아직 고정 템플릿이 없어요.<div style="margin-top:4px;font-size:12.5px">월세·구독료·급여를 템플릿으로 저장해 보세요.</div></div>`}
+    </section>`;
+  }
+  function dashboardTemplatesHTML() {
+    const month = nowMonthKST();
+    const list = S.prefs.templates;
+    if (!list.length) {
+      return `<section class="card" id="dash-tpl-card">
+        <div class="card-head"><h3 class="card-title">🔁 고정 지출·수입</h3><button class="card-more" data-act="tpl-list">템플릿 추가 →</button></div>
+        <div class="empty" style="padding:14px 8px;font-size:13px">월세·구독료·급여를 템플릿으로 저장하고 한 번에 등록해 보세요.</div>
+      </section>`;
+    }
+    const pending = list.filter(t => !isTplDone(t.id, month));
+    return `<section class="card" id="dash-tpl-card">
+      <div class="card-head"><h3 class="card-title">🔁 고정 지출·수입</h3><button class="card-more" data-act="tpl-list">관리 →</button></div>
+      <div class="tpl-list compact">${list.map(t => templateRowHTML(t, { inModal: false })).join('')}</div>
+      ${pending.length ? `<button class="btn btn-sm btn-block" data-act="tpl-reg-all" style="margin-top:10px">미등록 전체 이번 달 등록 (${pending.length}건)</button>` : `<p class="hint" style="margin-top:8px">이번 달 템플릿은 모두 등록됐어요.</p>`}
+    </section>`;
+  }
+
+  function installGuideHTML() {
+    if (isStandalone()) {
+      return `<div class="install-box done"><b>✅ 홈 화면 앱으로 실행 중이에요</b><p>가계부가 앱처럼 전체 화면으로 열리고 있어요.</p></div>`;
+    }
+    if (!installAvailable()) {
+      return `<div class="install-box"><div class="install-txt"><b>📱 홈 화면에 추가하는 방법</b>
+        <p>Android Chrome: 주소창 오른쪽 메뉴 ⋮ → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b><br>iPhone Safari: 공유 버튼(□↑) → <b>홈 화면에 추가</b></p></div>
+      </div>`;
+    }
+    if (deferredInstall) {
+      return `<div class="install-box active">
+        <div class="install-txt"><b>📱 가계부를 홈 화면에 추가</b><p>앱처럼 전체 화면으로 열리고, 오프라인에서도 바로 열 수 있어요.</p></div>
+        <div class="install-actions"><button class="btn btn-sm btn-primary" data-act="pwa-install">홈 화면에 추가</button><button class="btn btn-sm btn-ghost" data-act="pwa-dismiss">닫기</button></div>
+      </div>`;
+    }
+    return `<div class="install-box active">
+      <div class="install-txt"><b>📱 iPhone 홈 화면에 추가</b><p>Safari 공유 버튼(□↑)을 누르고 <b>홈 화면에 추가</b>를 선택하면 돼요.</p></div>
+      <div class="install-actions"><button class="btn btn-sm btn-ghost" data-act="pwa-dismiss">닫기</button></div>
+    </div>`;
+  }
+  function installBannerHTML() {
+    if (!installAvailable() || S.prefs.installDismissed) return '';
+    return `<section class="card install-card" id="install-card">${installGuideHTML()}</section>`;
+  }
+  function pwaSettingsCardHTML() {
+    const showBox = installAvailable() && (S.installForce || !S.prefs.installDismissed);
+    let body;
+    if (isStandalone() || !installAvailable()) body = installGuideHTML();
+    else if (showBox) body = installGuideHTML();
+    else body = `<div class="install-box quiet"><span>안내가 닫혀 있어요.</span><button class="btn btn-sm" data-act="pwa-show">설치 안내 다시 보기</button></div>`;
+    return `<section class="card" id="pwa-card">
+      <div class="card-head"><h3 class="card-title">📱 홈 화면 앱 (PWA)</h3>${isStandalone() ? '<span class="mini-badge date">실행 중</span>' : ''}</div>
+      <p class="hint" style="margin-bottom:10px">가계부를 휴대폰 홈 화면에 설치하면 앱처럼 전체 화면으로 열려요. 홈 화면 추가 안내는 언제든 여기서 다시 열 수 있어요.</p>
+      ${body}
+    </section>`;
+  }
+
+  function localSettingsCardHTML() {
+    const p = S.prefs;
+    return `<section class="card" id="local-card">
+      <div class="card-head"><h3 class="card-title">💾 이 기기에 저장된 설정</h3></div>
+      <p class="hint" style="margin-bottom:8px">DB 스키마는 그대로 두고, <b>월 목표 예산 · 카드 목표 실적 · 결제일 보완값 · 실적 제외 목록 · 고정 템플릿</b>은 이 브라우저(localStorage)에만 저장돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 JSON으로 백업해 두세요.</p>
+      <div class="kv"><span>월 목표 예산</span><b class="num">${p.budget ? won(p.budget) : '미설정'}</b></div>
+      <div class="kv"><span>카드 실적 설정</span><b class="num">${Object.keys(p.cardSettings || {}).length}장</b></div>
+      <div class="kv"><span>실적 제외 거래</span><b class="num">${p.excludeIds.length}건</b></div>
+      <div class="kv"><span>고정 템플릿</span><b class="num">${p.templates.length}개</b></div>
+      <div class="settings-actions">
+        <button class="btn btn-sm btn-primary" data-act="prefs-backup">⬇️ JSON 설정 백업</button>
+        <label class="btn btn-sm" for="prefs-file">⬆️ JSON 설정 복원<input type="file" id="prefs-file" data-change="prefs-file" accept=".json,application/json" style="display:none"></label>
+        <button class="btn btn-sm" data-act="csv-open">📤 거래 CSV 내보내기</button>
+      </div>
+    </section>`;
+  }
+  function budgetSettingsCardHTML() {
+    const b = num(S.prefs.budget);
+    return `<section class="card" id="budget-card">
+      <div class="card-head"><h3 class="card-title">🎯 월 목표 예산</h3>${b ? `<span class="mini-badge date">${won(b)}</span>` : ''}</div>
+      <p class="hint" style="margin-bottom:10px">이번 달 지출이 목표를 넘지 않도록 대시보드에 진행률 막대를 보여드려요. (정상 파랑 · 80% 이상 주의 · 100% 이상 초과) 이 기기(localStorage)에 저장돼요.</p>
+      <div class="inline-form">
+        <input class="input num" id="budget-input" type="number" inputmode="numeric" min="0" step="10000" placeholder="예: 2500000" value="${b ? b : ''}">
+        <button class="btn btn-primary" data-act="budget-save">저장</button>
+        ${b ? `<button class="btn btn-ghost" data-act="budget-clear">해제</button>` : ''}
+      </div>
+    </section>`;
+  }
+
   /* ═══════════════ dashboard ═══════════════ */
   function dashboardHTML() {
     const st = computeStats();
@@ -406,6 +855,7 @@
       <div><div class="page-title">대시보드</div><div class="page-sub">${monthLabel(S.month)} 가계부 요약</div></div>
       <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}</div>
     </div>
+    ${installBannerHTML()}
     <section class="hero-card">
       <div class="hero-label">예상 잔액</div>
       <div class="hero-value num">${won(st.expectedBalance)}</div>
@@ -416,6 +866,7 @@
         <div>할부 남은 금액<b class="num">${won(st.instRemaining)}</b></div>
       </div>
     </section>
+    ${budgetCardHTML(st.expense)}
     <div class="metric-grid">
       <div class="metric"><div class="m-label">💳 이번 달 지출</div><div class="m-value num">${won(st.expense)}</div><div class="m-sub">취소 거래 제외</div></div>
       <div class="metric accent"><div class="m-label">💰 이번 달 수입</div><div class="m-value num">${won(st.income)}</div><div class="m-sub">${st.incomeCount}건</div></div>
@@ -438,6 +889,7 @@
               <span class="cat-amt num">${won(c.amount)}</span>
             </div>`).join('')}</div>` : emptyHTML('이번 달 지출이 없어요', '거래를 추가하면 카테고리별로 보여드려요.')}
         </section>
+        ${trendCardHTML()}
         <section class="card">
           <div class="card-head"><h3 class="card-title">주별 지출</h3><span class="card-more">1~${st.weekAmts.length}주</span></div>
           <div class="week-chart">
@@ -457,6 +909,8 @@
         </section>
       </div>
       <div>
+        ${cardSummaryHTML()}
+        ${dashboardTemplatesHTML()}
         <section class="card">
           <div class="card-head"><h3 class="card-title">할부 요약</h3><span class="card-more">${st.instActive.length}건 진행 중</span></div>
           <div style="display:flex;gap:20px;margin-bottom:8px">
@@ -511,7 +965,7 @@
     return `
     <div class="page-head">
       <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}</div></div>
-      <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래 추가</button></div>
+      <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-sm" data-act="csv-open">📤 CSV 내보내기</button><button class="btn btn-sm" data-act="tpl-list">🔁 고정 템플릿</button><button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래 추가</button></div>
     </div>
     <div class="filters">
       <div class="seg">
@@ -579,6 +1033,7 @@
       <div><div class="page-title">자산·대출</div><div class="page-sub">은행·현금 잔액, 카드 사용액, 대출 원금·이자를 관리해요</div></div>
       <div class="head-actions"><button class="btn btn-primary btn-sm" data-act="add-acc">+ 계좌·카드·대출 추가</button></div>
     </div>
+    ${cardPerfSectionHTML()}
     <div class="metric-grid">
       <div class="metric"><div class="m-label">🏦 유동 잔액</div><div class="m-value num">${won(st.liquidBalance)}</div><div class="m-sub">은행·현금</div></div>
       <div class="metric warn"><div class="m-label">💳 카드 사용액</div><div class="m-value num">${won(st.instActive.length ? sum(S.accounts.filter(a => !a.archived && a.kind === 'card').map(a => a.balance)) : sum(S.accounts.filter(a => !a.archived && a.kind === 'card').map(a => a.balance)))}</div><div class="m-sub">결제 예정</div></div>
@@ -644,8 +1099,12 @@
     const curlCmd = `curl -X POST '${webhookUrl}' \\\n  -H 'apikey: ${CFG.key}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"p_secret":"${secret}","p_title":"신한카드","p_body":"홍길동님 12,000원 일시불 승인 스타벅스 12/21 14:30","p_app":"신한카드"}'`;
     const cm = catMap();
     return `
-    <div class="page-head"><div><div class="page-title">설정</div><div class="page-sub">MacroDroid 웹훅, PIN, 카테고리, 자동 분류 규칙</div></div></div>
+    <div class="page-head"><div><div class="page-title">설정</div><div class="page-sub">예산·고정 템플릿·PWA·MacroDroid 웹훅·PIN·카테고리·자동 분류</div></div></div>
     <div class="settings-grid">
+      ${budgetSettingsCardHTML()}
+      ${templatesCardHTML()}
+      ${pwaSettingsCardHTML()}
+      ${localSettingsCardHTML()}
       <section class="card">
         <div class="card-head"><h3 class="card-title">📲 MacroDroid 결제 알림 자동입력</h3><span class="mini-badge date">웹훅</span></div>
         <div class="field"><label>웹훅 URL (POST)</label>
@@ -714,7 +1173,12 @@
 
   /* ═══════════════ modals ═══════════════ */
   function openModal(m) { S.modal = m; renderModal(); }
-  function closeModal() { S.modal = null; S.importState = null; document.body.style.overflow = ''; renderModal(); }
+  function closeModal() {
+    const back = S.modal && S.modal.type === 'tpl' && S.tplFromList;
+    S.modal = null; S.importState = null; document.body.style.overflow = '';
+    if (back) { S.tplFromList = false; S.modal = { type: 'tplList' }; renderModal(); return; }
+    renderModal();
+  }
 
   function renderModal() {
     const root = $('#modal-root'); if (!root) return;
@@ -724,6 +1188,10 @@
     if (m.type === 'tx') html = txModalHTML(m);
     else if (m.type === 'acc') html = accModalHTML(m);
     else if (m.type === 'import') html = importModalHTML();
+    else if (m.type === 'cardPref') html = cardPrefModalHTML(m);
+    else if (m.type === 'tpl') html = tplModalHTML(m);
+    else if (m.type === 'tplList') html = tplListModalHTML();
+    else if (m.type === 'csv') html = csvModalHTML();
     root.innerHTML = html;
     document.body.style.overflow = 'hidden';
     if (m.type === 'tx') syncTxFields();
@@ -765,6 +1233,7 @@
           </div>
           <div class="field"><label>메모</label><input class="input" id="tx-memo" placeholder="메모 (선택)" value="${esc(t.memo || '')}"></div>
           ${isEdit ? `<label class="check" style="margin-top:2px"><input type="checkbox" id="tx-canceled" ${t.canceled ? 'checked' : ''}> 취소된 거래로 표시</label>` : ''}
+          ${isEdit && type === 'expense' ? `<label class="check" style="margin-top:10px;flex-wrap:wrap"><input type="checkbox" id="tx-exclude" ${isTxExcluded(t.id) ? 'checked' : ''}> 카드 실적에서 제외 <span class="hint-inline">(이 기기 저장 · 결제 예정액은 포함)</span></label>` : ''}
           <div class="modal-foot">
             ${isEdit ? `<button class="btn btn-danger" data-act="tx-delete" data-id="${t.id}">삭제</button>` : ''}
             <span class="spacer"></span>
@@ -837,9 +1306,116 @@
     const lbl = $('#acc-bal-label'); if (lbl) lbl.textContent = kind === 'card' ? '현재 사용금액' : kind === 'loan' ? '남은 원금' : '현재 잔액';
   }
 
+  /* ═══════════════ new feature modals ═══════════════ */
+  function cardPrefModalHTML(m) {
+    const a = m.acc || {};
+    const cp = cardPrefs(a);
+    const cs = (S.prefs.cardSettings || {})[a.id] || {};
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="카드 실적 설정">
+        <div class="modal-head"><h3 class="modal-title">카드 목표 실적·결제일</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body">
+          <p class="modal-sub"><b>${esc(a.name)}</b> 카드의 이번 달 목표 실적과 결제일을 정해요. 이 값은 DB가 아닌 이 기기(localStorage)에만 저장돼요.</p>
+          <div class="field-row">
+            <div class="field"><label>월 목표 실적(원)</label><input class="input num" id="cp-target" type="number" inputmode="numeric" min="0" step="10000" placeholder="예: 1000000" value="${cp.target ? Math.round(cp.target) : ''}"></div>
+            <div class="field"><label>결제일 (1~31일)</label><input class="input num" id="cp-day" type="number" inputmode="numeric" min="1" max="31" placeholder="예: 25" value="${cp.payDay ? Math.round(cp.payDay) : ''}"></div>
+          </div>
+          ${cp.accPay ? `<p class="hint">계좌에 저장된 결제일은 ${cp.accPay}일이에요. 결제일을 비우면 계좌 결제일을 그대로 써요.</p>` : ''}
+          <div class="modal-foot">
+            ${cs.target || cs.payDay ? `<button class="btn btn-ghost" data-act="cp-clear" data-id="${esc(a.id)}">보완값 지우기</button>` : ''}
+            <span class="spacer"></span>
+            <button class="btn" data-act="modal-close">취소</button>
+            <button class="btn btn-primary" data-act="cp-save" data-id="${esc(a.id)}">저장</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function tplListModalHTML() {
+    const month = nowMonthKST();
+    const list = S.prefs.templates;
+    const pending = list.filter(t => !isTplDone(t.id, month));
+    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="고정 템플릿">
+      <div class="modal-head"><h3 class="modal-title">🔁 고정 지출·수입 템플릿</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+      <div class="modal-body">
+        <p class="modal-sub">매달 반복되는 거래를 저장하고 <b>이번 달 등록</b>으로 실제 거래에 추가해요. 템플릿과 등록 기록은 이 기기(localStorage)에만 저장돼요.</p>
+        <div class="tpl-toolbar">
+          <button class="btn btn-sm" data-act="tpl-add">+ 템플릿 추가</button>
+          <button class="btn btn-sm btn-primary" data-act="tpl-reg-all" ${pending.length ? '' : 'disabled'}>미등록 전체 이번 달 등록 (${pending.length}건)</button>
+        </div>
+        ${list.length ? `<div class="tpl-list">${list.map(t => templateRowHTML(t, { inModal: true })).join('')}</div>` : `<div class="empty" style="padding:22px 10px">아직 템플릿이 없어요.</div>`}
+      </div>
+    </div></div>`;
+  }
+
+  function tplCatOptions(type, sel) {
+    const kind = type === 'income' ? 'income' : 'expense';
+    return `<option value="">미분류</option>` + S.cats.filter(c => c.kind === kind).map(c => `<option value="${esc(c.id)}" ${sel === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`).join('');
+  }
+  function tplModalHTML(m) {
+    const t = m.tpl || {};
+    const isEdit = !!t.id;
+    const type = t.type === 'income' ? 'income' : 'expense';
+    const live = S.accounts.filter(a => !a.archived);
+    const accOpts = `<option value="">선택</option>` + live.map(a => `<option value="${esc(a.id)}" ${t.accountId === a.id ? 'selected' : ''}>${esc(a.name)} (${KIND_LABEL[a.kind] || a.kind})</option>`).join('');
+    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="${isEdit ? '템플릿 수정' : '템플릿 추가'}">
+      <div class="modal-head"><h3 class="modal-title">${isEdit ? '고정 템플릿 수정' : '고정 템플릿 추가'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+      <div class="modal-body">
+        <div class="field-row">
+          <div class="field"><label>유형</label><select class="select" id="tpl-type" data-change="tpl-type"><option value="expense" ${type === 'expense' ? 'selected' : ''}>지출</option><option value="income" ${type === 'income' ? 'selected' : ''}>수입</option></select></div>
+          <div class="field"><label>금액(원)</label><input class="input num" id="tpl-amount" type="number" inputmode="numeric" min="0" placeholder="0" value="${t.amount ? Math.round(num(t.amount)) : ''}"></div>
+        </div>
+        <div class="field"><label>이름 (가맹점·내용)</label><input class="input" id="tpl-name" placeholder="예: 넷플릭스" maxlength="80" value="${esc(t.name || '')}"></div>
+        <div class="field-row">
+          <div class="field"><label>카테고리</label><select class="select" id="tpl-cat">${tplCatOptions(type, t.categoryId || '')}</select></div>
+          <div class="field"><label>계좌·카드</label><select class="select" id="tpl-acc">${accOpts}</select></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label>매월 날짜 (1~31일)</label><input class="input num" id="tpl-day" type="number" inputmode="numeric" min="1" max="31" value="${t.day || 1}"></div>
+          <div class="field"><label>메모 (선택)</label><input class="input" id="tpl-memo" placeholder="메모" maxlength="120" value="${esc(t.memo || '')}"></div>
+        </div>
+        <div class="modal-foot">
+          <span class="spacer"></span>
+          <button class="btn" data-act="modal-close">취소</button>
+          <button class="btn btn-primary" data-act="tpl-save" data-id="${esc(t.id || '')}">${isEdit ? '저장' : '추가'}</button>
+        </div>
+      </div>
+    </div></div>`;
+  }
+  function syncTplCat() {
+    const typeEl = $('#tpl-type'), catEl = $('#tpl-cat');
+    if (!typeEl || !catEl) return;
+    const kind = typeEl.value === 'income' ? 'income' : 'expense';
+    const cur = catEl.value;
+    catEl.innerHTML = tplCatOptions(kind, cur);
+  }
+
+  function csvModalHTML() {
+    const all = S.tx.length, fl = applyFilters(S.tx).length;
+    const f = S.filters, am = accMap(), cm = catMap();
+    const fParts = [];
+    fParts.push(f.type === 'all' ? '전체 유형' : TYPE_LABEL[f.type]);
+    fParts.push(f.account === 'all' ? '전체 계좌' : ((am[f.account] || {}).name || '계좌'));
+    fParts.push(f.cat === 'all' ? '전체 카테고리' : (f.cat === '_none' ? '미분류' : ((cm[f.cat] || {}).name || '카테고리')));
+    if (f.q.trim()) fParts.push(`검색 "${f.q.trim()}"`);
+    return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="CSV 내보내기" style="max-width:460px">
+      <div class="modal-head"><h3 class="modal-title">📤 CSV 내보내기</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+      <div class="modal-body">
+        <p class="modal-sub">엑셀에서 한글이 깨지지 않도록 UTF-8 BOM으로 저장해요. 포함 항목: 날짜·유형·가맹점·카테고리·계좌·금액·메모·취소·데이트공유·실적제외</p>
+        <button class="btn btn-primary btn-block" data-act="csv-all" ${all ? '' : 'disabled'} style="margin-bottom:8px">${esc(monthLabel(S.month))} 전체 내보내기 (${all}건)</button>
+        <button class="btn btn-block" data-act="csv-filtered" ${fl ? '' : 'disabled'} style="margin-bottom:8px">현재 필터 결과 내보내기 (${fl}건)</button>
+        <p class="hint">현재 필터: ${esc(fParts.join(' · '))}</p>
+      </div>
+    </div></div>`;
+  }
+
   /* ═══════════════ actions ═══════════════ */
   async function reloadMonth() {
     try { await loadMonth(); } catch (e) { handleErr(e); }
+  }
+  async function reloadTrend() {
+    try { await loadTrend(); } catch (e) { handleErr(e); }
   }
 
   async function saveTx(id) {
@@ -864,6 +1440,7 @@
     const r = id ? await rpc('ledger_tx_update', { p_token: S.token, p_id: id, p_tx: payload })
       : await rpc('ledger_tx_add', { p_token: S.token, p_tx: payload });
     if (!r.ok) throw new Error(r.error || '저장에 실패했어요');
+    if (id) { const ex = $('#tx-exclude'); if (ex) setTxExcluded(id, ex.checked); }
     closeModal(); toast(id ? '거래를 수정했어요' : '거래를 추가했어요');
     await loadAll(); render();
   }
@@ -913,17 +1490,109 @@
     await loadAll(); render();
   }
 
+  /* ═══════════════ CSV / backup / templates ═══════════════ */
+  function csvCell(v) {
+    const s = String(v == null ? '' : v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function txToCSV(list) {
+    const am = accMap(), cm = catMap();
+    const head = ['날짜', '유형', '가맹점', '카테고리', '계좌', '금액', '메모', '취소', '데이트공유', '실적제외'];
+    const rows = list.slice().sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at))).map(t => {
+      const a = am[t.account_id], b = am[t.to_account_id], c = cm[t.category_id];
+      const isTransfer = t.type === 'transfer';
+      const dt = `${dateKey(t.occurred_at)} ${timeKST(t.occurred_at)}`;
+      let accTxt = a ? a.name : '';
+      if (isTransfer) accTxt = [a ? a.name : '', b ? b.name : ''].filter(Boolean).join(' → ');
+      const catTxt = isTransfer ? '' : (c ? c.name : '미분류');
+      return [dt, TYPE_LABEL[t.type] || t.type, t.merchant || (isTransfer ? '이체' : ''), catTxt, accTxt, num(t.amount), t.memo || '', t.canceled ? 'Y' : '', t.is_date_shared ? 'Y' : '', isTxExcluded(t.id) ? 'Y' : ''];
+    });
+    return '\uFEFF' + [head].concat(rows).map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  }
+  function downloadCSV(kind) {
+    const list = kind === 'filtered' ? applyFilters(S.tx) : S.tx.slice();
+    if (!list.length) { toast('내보낼 거래가 없어요', true); return; }
+    const csv = txToCSV(list);
+    const fname = `가계부_거래내역_${S.month}${kind === 'filtered' ? '_필터' : '_전체'}.csv`;
+    downloadBlob(fname, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    closeModal();
+    toast(list.length + '건을 CSV로 내려받았어요');
+  }
+  async function handlePrefsFile(file) {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+      const raw = parsed && parsed.prefs ? parsed.prefs : parsed;
+      if (!raw || typeof raw !== 'object') throw new Error('bad');
+      const keys = ['budget', 'cardSettings', 'excludeIds', 'templates', 'tplDone'];
+      if (!keys.some(k => Object.prototype.hasOwnProperty.call(raw, k))) throw new Error('bad');
+      if (!confirm('현재 기기 설정을 백업 파일 내용으로 바꿀까요?')) return;
+      const keepDismissed = S.prefs.installDismissed;
+      S.prefs = sanitizePrefs(raw);
+      S.prefs.installDismissed = keepDismissed;
+      savePrefs();
+      toast('백업 설정을 복원했어요');
+      render();
+    } catch (e) {
+      toast('백업 파일을 읽을 수 없어요 (가계부 JSON 백업 파일인지 확인해 주세요)', true);
+    }
+  }
+  async function registerTemplate(tplId, month) {
+    const t = tplById(tplId);
+    if (!t) return { ok: false, msg: '템플릿을 찾을 수 없어요' };
+    if (isTplDone(t.id, month)) return { ok: false, done: true, msg: '이미 이번 달에 등록됐어요' };
+    const acc = S.accounts.filter(a => !a.archived).find(a => a.id === t.accountId);
+    if (!acc) return { ok: false, msg: '연결된 계좌·카드가 없어요. 템플릿을 수정해 주세요' };
+    const cat = S.cats.find(c => c.id === t.categoryId);
+    const day = Math.min(daysInMonth(month), Math.max(1, num(t.day) || 1));
+    const payload = {
+      occurred_at: new Date(`${month}-${pad(day)}T09:00:00+09:00`).toISOString(),
+      type: t.type,
+      amount: t.amount,
+      merchant: t.name,
+      category_id: cat ? cat.id : null,
+      account_id: acc.id,
+      to_account_id: null,
+      memo: t.memo || null,
+      installment_months: 1,
+      needs_review: false,
+    };
+    const r = await rpc('ledger_tx_add', { p_token: S.token, p_tx: payload });
+    if (!r.ok) return { ok: false, msg: r.error || '등록에 실패했어요' };
+    markTplDone(t.id, month);
+    return { ok: true };
+  }
+  async function registerAllTemplates() {
+    const month = nowMonthKST();
+    const pending = S.prefs.templates.filter(t => !isTplDone(t.id, month));
+    if (!pending.length) { toast('이번 달에 등록할 템플릿이 없어요'); return; }
+    let okN = 0, failN = 0, lastErr = '';
+    for (const t of pending) {
+      try {
+        const r = await registerTemplate(t.id, month);
+        if (r.ok) okN++;
+        else if (!r.done) { failN++; lastErr = r.msg || ''; }
+      } catch (e) {
+        if (e instanceof AuthError) throw e;
+        failN++; lastErr = e.message || '';
+      }
+    }
+    if (failN) toast(`${okN}건 등록 · ${failN}건 실패${lastErr ? ' (' + lastErr + ')' : ''}`, okN === 0);
+    else toast(okN + '건을 이번 달 거래에 등록했어요');
+    await loadAll(); render();
+  }
+
   let acting = false;
-  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'unarchive-acc']);
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
       case 'tab': {
         S.tab = safeTab(el.dataset.tab); closeModal(); render(); window.scrollTo(0, 0); break;
       }
-      case 'month-prev': S.month = addMonth(S.month, -1); await reloadMonth(); render(); break;
-      case 'month-next': S.month = addMonth(S.month, 1); await reloadMonth(); render(); break;
-      case 'month-now': S.month = nowMonthKST(); await reloadMonth(); render(); break;
+      case 'month-prev': S.month = addMonth(S.month, -1); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-next': S.month = addMonth(S.month, 1); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-now': S.month = nowMonthKST(); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'set-filter': S.filters[el.dataset.key] = el.dataset.val; render(); break;
       case 'open-tx-add': openModal({ type: 'tx', tx: null }); break;
       case 'edit-tx': {
@@ -1057,6 +1726,139 @@
         S.token = null; S.tab = 'dashboard'; S.modal = null; render();
         break;
       }
+      case 'trend-retry': await reloadTrend(); render(); break;
+      case 'retry-connection': S.ready = false; render(); await boot(); break;
+      case 'edit-card-pref': {
+        const a = S.accounts.find(x => x.id === el.dataset.id);
+        if (a) openModal({ type: 'cardPref', acc: a });
+        break;
+      }
+      case 'cp-save': {
+        const id = el.dataset.id;
+        const a = S.accounts.find(x => x.id === id); if (!a) break;
+        const tv = $('#cp-target').value.trim(), dv = $('#cp-day').value.trim();
+        const t = tv === '' ? 0 : Math.round(Number(tv));
+        const d = dv === '' ? 0 : Math.round(Number(dv));
+        if (tv !== '' && (!isFinite(t) || t < 0)) { toast('목표 실적을 확인해 주세요', true); break; }
+        if (dv !== '' && (!isFinite(d) || d < 1 || d > 31)) { toast('결제일은 1~31일 사이로 입력해 주세요', true); break; }
+        const o = {};
+        if (t > 0) o.target = t;
+        if (d >= 1) o.payDay = d;
+        if (Object.keys(o).length) S.prefs.cardSettings[id] = o;
+        else delete S.prefs.cardSettings[id];
+        savePrefs(); closeModal(); toast('카드 실적 설정을 저장했어요'); render();
+        break;
+      }
+      case 'cp-clear': {
+        const id = el.dataset.id;
+        delete S.prefs.cardSettings[id];
+        savePrefs(); closeModal(); toast('보완값을 지웠어요'); render();
+        break;
+      }
+      case 'budget-save': {
+        const v = Math.round(Number($('#budget-input').value));
+        if (!v || v <= 0 || !isFinite(v)) { toast('월 목표 예산을 입력해 주세요', true); break; }
+        S.prefs.budget = v; savePrefs(); toast('월 목표 예산을 저장했어요'); render();
+        break;
+      }
+      case 'budget-clear': {
+        S.prefs.budget = 0; savePrefs(); toast('월 목표 예산을 해제했어요'); render();
+        break;
+      }
+      case 'tpl-list': S.tplFromList = false; openModal({ type: 'tplList' }); break;
+      case 'tpl-add': {
+        S.tplFromList = !!(S.modal && S.modal.type === 'tplList');
+        openModal({ type: 'tpl', tpl: null });
+        break;
+      }
+      case 'tpl-edit': {
+        const t = tplById(el.dataset.id); if (!t) break;
+        S.tplFromList = !!(S.modal && S.modal.type === 'tplList');
+        openModal({ type: 'tpl', tpl: t });
+        break;
+      }
+      case 'tpl-save': {
+        const id = el.dataset.id || '';
+        const name = $('#tpl-name').value.trim();
+        const amount = Math.round(Number($('#tpl-amount').value));
+        const day = Math.round(Number($('#tpl-day').value));
+        const type = $('#tpl-type').value === 'income' ? 'income' : 'expense';
+        if (!name) { toast('이름을 입력해 주세요', true); break; }
+        if (!amount || amount <= 0) { toast('금액을 입력해 주세요', true); break; }
+        if (!(day >= 1 && day <= 31)) { toast('매월 날짜는 1~31일 사이로 입력해 주세요', true); break; }
+        const tpl = {
+          id: id || ('tpl_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+          type, name, amount, day,
+          categoryId: $('#tpl-cat').value || '',
+          accountId: $('#tpl-acc').value || '',
+          memo: $('#tpl-memo').value.trim(),
+        };
+        const idx = S.prefs.templates.findIndex(t => t.id === tpl.id);
+        if (idx >= 0) S.prefs.templates[idx] = tpl; else S.prefs.templates.push(tpl);
+        savePrefs();
+        toast(id ? '템플릿을 수정했어요' : '템플릿을 추가했어요');
+        closeModal();
+        render();
+        break;
+      }
+      case 'tpl-del': {
+        const t = tplById(el.dataset.id); if (!t) break;
+        if (!confirm(`'${t.name}' 템플릿을 삭제할까요?`)) break;
+        S.prefs.templates = S.prefs.templates.filter(x => x.id !== t.id);
+        delete S.prefs.tplDone[t.id];
+        savePrefs(); toast('템플릿을 삭제했어요'); render();
+        break;
+      }
+      case 'tpl-reg-one': {
+        acting = true;
+        try {
+          const r = await registerTemplate(el.dataset.id, nowMonthKST());
+          if (!r.ok) { toast(r.msg || '등록에 실패했어요', !r.done); break; }
+          toast('이번 달 거래에 등록했어요');
+          await loadAll(); render();
+        } finally { acting = false; }
+        break;
+      }
+      case 'tpl-reg-all': {
+        acting = true;
+        try { await registerAllTemplates(); } finally { acting = false; }
+        break;
+      }
+      case 'csv-open': openModal({ type: 'csv' }); break;
+      case 'csv-all': downloadCSV('all'); break;
+      case 'csv-filtered': downloadCSV('filtered'); break;
+      case 'prefs-backup': {
+        const data = { app: 'household-ledger', version: 1, exportedAt: new Date().toISOString(), prefs: exportablePrefs() };
+        downloadBlob(`가계부-설정백업-${todayKST().replace(/-/g, '')}.json`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        toast('설정 백업 파일을 내려받았어요');
+        break;
+      }
+      case 'pwa-install': {
+        if (!deferredInstall) { toast('브라우저 메뉴에서 홈 화면에 추가를 선택해 주세요'); break; }
+        const p = deferredInstall;
+        deferredInstall = null;
+        try {
+          await p.prompt();
+          const c = await p.userChoice;
+          if (c && c.outcome === 'accepted') toast('홈 화면에 추가를 시작했어요');
+          else toast('홈 화면 추가를 취소했어요');
+        } catch (e) { toast('설치 안내를 열 수 없어요', true); }
+        if (S.ready && S.token) render();
+        break;
+      }
+      case 'pwa-dismiss': {
+        S.installForce = false;
+        S.prefs.installDismissed = true; savePrefs();
+        toast('안내를 닫았어요. 설정에서 다시 열 수 있어요');
+        render();
+        break;
+      }
+      case 'pwa-show': {
+        S.installForce = true;
+        S.prefs.installDismissed = false; savePrefs();
+        render();
+        break;
+      }
       default: break;
     }
   }
@@ -1094,6 +1896,8 @@
         st.parsed = computeImportParsed(); renderModal();
       }
       else if (k === 'import-account') { S.importState.accountId = el.value; renderModal(); }
+      else if (k === 'prefs-file') { const f = el.files && el.files[0]; el.value = ''; if (f) await handlePrefsFile(f); }
+      else if (k === 'tpl-type') { syncTplCat(); }
     } catch (e) { handleErr(e); }
   });
 
@@ -1424,6 +2228,37 @@
     return '';
   }
 
+  /* ═══════════════ PWA (service worker + install guide) ═══════════════ */
+  function initPWA() {
+    window.addEventListener('beforeinstallprompt', e => {
+      e.preventDefault();
+      deferredInstall = e;
+      if (S.ready && S.token) render();
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstall = null;
+      S.prefs.installDismissed = true; savePrefs();
+      if (S.ready && S.token) render();
+      toast('홈 화면에 추가했어요');
+    });
+    if ('serviceWorker' in navigator) {
+      let swControlled = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swControlled) { swControlled = true; return; } // 첫 설치(claim) — 새로고침 없음
+        if (reloaded) return;
+        reloaded = true;
+        window.location.reload(); // 업데이트 시 1회 자동 새로고침
+      });
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').then(reg => {
+          try { reg.update(); } catch (e) { }
+        }).catch(err => { console.warn('Service worker registration failed', err); });
+      });
+    }
+  }
+
   /* ═══════════════ start ═══════════════ */
+  initPWA();
   boot();
 })();

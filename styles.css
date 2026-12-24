@@ -84,7 +84,7 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
 .page-title{font-size:24px;font-weight:800;letter-spacing:-.03em}
 .page-sub{font-size:13px;color:var(--muted);margin-top:2px}
-.head-actions{display:flex;gap:8px;align-items:center}
+.head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
 /* month nav */
 .month-nav{display:inline-flex;align-items:center;gap:4px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:4px;box-shadow:var(--shadow)}
@@ -116,6 +116,7 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 .metric.warn .m-value{color:var(--red)}
 
 .two-col{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;align-items:start}
+.two-col>div{min-width:0}
 
 /* ── category bars ────────────────────── */
 .cat-list{display:flex;flex-direction:column;gap:13px}
@@ -270,6 +271,116 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;font-size:13.5px}
 .kv span{color:var(--sub)}
 
+/* ── budget (월 목표 예산) ─────────────── */
+.hint{font-size:12.5px;color:var(--muted);line-height:1.55;margin:0}
+.budget-card .card-head{margin-bottom:10px}
+.budget-top{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:10px}
+.budget-top > div{display:flex;flex-direction:column;gap:2px}
+.budget-k{font-size:12px;color:var(--sub);font-weight:600}
+.budget-top b{font-size:20px;font-weight:800;letter-spacing:-.03em}
+.budget-goal b{color:var(--sub);font-size:16px}
+.budget-pct{margin-left:auto;font-size:22px;font-weight:800;color:var(--blue);letter-spacing:-.03em}
+.budget-pct.warn{color:#ff8a00}
+.budget-pct.over{color:var(--red)}
+.budget-bar{height:12px;border-radius:7px;background:var(--gray);overflow:hidden}
+.budget-bar span{display:block;height:100%;border-radius:7px;background:var(--blue);transition:width .25s}
+.budget-bar.warn span{background:#ff8a00}
+.budget-bar.over span{background:var(--red)}
+.budget-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--sub)}
+.budget-foot b{color:var(--text)}
+.budget-foot.warn b{color:#d97706}
+.budget-foot.over b{color:var(--red)}
+.budget-foot span{font-size:11.5px;color:var(--muted)}
+.budget-empty{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13.5px;color:var(--sub)}
+.inline-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inline-form .input{flex:1;min-width:160px;max-width:280px;height:44px}
+.inline-form .btn{height:44px}
+.settings-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.modal-sub{font-size:13px;color:var(--sub);line-height:1.55;margin-bottom:12px}
+.hint-inline{font-size:11.5px;color:var(--muted);font-weight:500}
+
+/* ── card performance (카드 실적·결제 예정) ─ */
+.perf-card .card-head{margin-bottom:12px}
+.perf-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.perf-summary.mini{grid-template-columns:1fr 1fr;margin-bottom:8px}
+.perf-summary > div{background:var(--gray);border-radius:12px;padding:9px 11px;min-width:0}
+.perf-summary span{display:block;font-size:11.5px;color:var(--sub);font-weight:600}
+.perf-summary b{display:block;font-size:15px;font-weight:800;margin-top:2px;letter-spacing:-.02em}
+.perf-summary small{font-size:11.5px;color:var(--muted);font-weight:600}
+.perf-list{display:flex;flex-direction:column;gap:10px}
+.perf-row{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff}
+.perf-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.perf-name{display:flex;align-items:center;gap:7px;font-weight:800;font-size:14px;min-width:0}
+.perf-name span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perf-pay{font-size:12px;color:var(--sub);font-weight:600}
+.perf-line{display:flex;align-items:baseline;gap:6px;margin-top:8px;font-size:13px;flex-wrap:wrap}
+.perf-k{color:var(--sub);font-weight:600;font-size:12px}
+.perf-line b{font-weight:800;font-size:15px}
+.perf-sl{color:var(--muted);font-size:12px}
+.perf-pct{margin-left:auto;font-weight:800;font-size:14px;color:var(--blue)}
+.perf-pct.near{color:#ff8a00}
+.perf-pct.done{color:var(--green)}
+.perf-bar{height:9px;border-radius:5px;background:var(--gray);overflow:hidden;margin-top:6px}
+.perf-bar span{display:block;height:100%;border-radius:5px;background:var(--blue)}
+.perf-bar.near span{background:#ff8a00}
+.perf-bar.done span{background:var(--green)}
+.perf-foot{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--sub)}
+.perf-remain{font-weight:700}
+.perf-remain.done{color:var(--green)}
+.perf-next{margin-left:auto}
+.perf-next b{color:var(--text);font-size:13px}
+.perf-edit{padding:0 10px;font-size:12.5px}
+.dday{font-style:normal;font-weight:800;color:var(--sub)}
+.dday.soon{color:#ff8a00}
+.dday.today{color:var(--red)}
+
+/* ── 6-month trend ────────────────────── */
+.trend-legend{display:flex;gap:12px;font-size:12px;color:var(--sub);font-weight:600;margin-bottom:6px;align-items:center}
+.trend-legend .trend-unit{margin-left:auto;font-weight:500;color:var(--muted);font-size:11px}
+.trend-legend .dot{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:4px}
+.trend-legend .dot.exp{background:var(--blue)}
+.trend-legend .dot.inc{background:#2bc48a}
+.trend-chart{display:flex;gap:4px;align-items:stretch}
+.trend-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;padding:8px 2px 6px;border-radius:12px;border:1px solid transparent}
+.trend-col.cur{background:var(--blue-bg);border-color:#d5e6ff}
+.trend-bars{display:flex;gap:2px;width:100%;justify-content:center}
+.trend-b{flex:1;max-width:24px;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px}
+.trend-b .tv{font-size:10px;font-weight:700;color:var(--sub);white-space:nowrap;letter-spacing:-.04em;line-height:1.2}
+.trend-b .trk{height:84px;width:100%;display:flex;align-items:flex-end}
+.trend-b .trk i{display:block;width:100%;border-radius:5px 5px 2px 2px;min-height:3px}
+.trend-b .trk i.exp{background:var(--blue)}
+.trend-b .trk i.inc{background:#2bc48a}
+.trend-b .trk i.zero{background:var(--gray2);height:3px!important}
+.trend-col.cur .trend-b .tv{color:var(--blue)}
+.trend-m{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;height:28px;margin-top:4px;font-size:11.5px;font-weight:700;color:var(--sub);line-height:1.2}
+.trend-col.cur .trend-m{color:var(--blue)}
+.trend-m em{font-style:normal;font-size:8.5px;font-weight:800;color:var(--blue);margin-top:2px;white-space:nowrap}
+.trend-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:12px;color:var(--sub)}
+.trend-foot b{color:var(--text);font-weight:800}
+
+/* ── fixed templates ──────────────────── */
+.tpl-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.tpl-list{display:flex;flex-direction:column}
+.tpl-row{display:flex;align-items:center;justify-content:space-between;gap:8px 10px;padding:11px 2px;border-top:1px solid var(--line);flex-wrap:wrap}
+.tpl-row:first-child{border-top:0}
+.tpl-main{min-width:0;flex:1}
+.tpl-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px}
+.tpl-amt{font-weight:800}
+.tpl-sub{font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.tpl-actions{display:flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}
+.mini-badge.done{background:var(--green-weak);color:var(--green)}
+.tpl-list.compact .tpl-row{padding:9px 0}
+
+/* ── install (PWA 홈 화면 추가) ────────── */
+.install-card{padding:14px 16px;border-color:#d5e6ff;background:linear-gradient(135deg,#f4f9ff,#ffffff)}
+.install-box{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}
+.install-box b{font-size:14px;font-weight:800}
+.install-box p{font-size:12.5px;color:var(--sub);margin-top:2px;line-height:1.5}
+.install-txt{min-width:0;flex:1}
+.install-actions{display:flex;gap:6px;align-items:center;flex:none}
+.install-box.quiet{justify-content:flex-start;font-size:12.5px;color:var(--sub);gap:8px}
+.install-box.done b{color:var(--green)}
+
 /* ── toast ────────────────────────────── */
 #toast-root{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .toast{background:#191f28;color:#fff;padding:11px 18px;border-radius:14px;font-size:13.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.2);animation:toastIn .18s}
@@ -314,6 +425,21 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
   .filters .select{flex:1;min-width:calc(50% - 4px)}
   .filters .input{min-width:100%}
   .day-cell em{display:none}
+  .perf-summary{grid-template-columns:1fr 1fr}
+  .perf-summary.mini{grid-template-columns:1fr 1fr}
+  .perf-next{margin-left:0}
+  .perf-edit{margin-left:auto}
+  .trend-chart{gap:2px}
+  .trend-col{padding:6px 1px 5px}
+  .trend-b .trk{height:72px}
+  .trend-b .tv{font-size:9.5px}
+  .trend-m{font-size:10.5px;height:26px}
+  .trend-bars{gap:1px}
+  .budget-top{gap:10px}
+  .budget-top b{font-size:18px}
+  .budget-pct{font-size:19px}
+  .inline-form .input{max-width:none}
+  .tpl-actions .btn-sm{height:36px;padding:0 10px;font-size:13px}
 }
 @media (max-width:420px){
   .metric-grid{gap:8px}

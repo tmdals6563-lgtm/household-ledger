@@ -10,11 +10,23 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 
 | 파일 | 설명 |
 | --- | --- |
-| `index.html` | 개인 가계부 앱 셸 (단일 페이지) |
-| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인 PIN 변경) |
+| `index.html` | 개인 가계부 앱 셸 (단일 페이지, PWA 메타·manifest 연결) |
+| `app.js` | 대시보드·거래·자산·확인함·명세서 가져오기·설정(개인 PIN 변경), 예산·카드 실적·6개월 추이·고정 템플릿·CSV·PWA 등록 |
 | `styles.css` | 토스 스타일 공통 UI (PC·모바일 반응형) |
 | `config.js` | Supabase URL + 공개용 publishable 키만 |
+| `manifest.webmanifest` | PWA 매니페스트 (name·short_name `가계부`, standalone, 테마 `#3182f6`) |
+| `sw.js` | 서비스 워커 — 정적 앱 셸만 캐시(네트워크 우선/오프라인 폴백), Supabase·외부·비-GET 요청은 캐시하지 않음 |
+| `icons/` | PWA 아이콘 4종 (192·512·maskable 512·apple-touch-icon 180) |
+| `favicon.svg` | 파비콘 (아이콘 원본 디자인) |
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |
+
+## 기기에만 저장되는 설정 (localStorage)
+
+DB 스키마를 바꾸지 않고 아래 값은 브라우저 `localStorage`(`ledger.prefs.v1`)에만 저장합니다.
+설정 탭의 **JSON 설정 백업/복원** 버튼으로 기기 이전·초기화 전에 옮길 수 있습니다.
+
+- 월 목표 예산, 카드별 목표 실적·결제일 보완값, 실적 제외 거래 목록
+- 고정 지출·수입 템플릿과 템플릿별 등록 월 기록 (등록 시 기존 `ledger_tx_add` RPC로 실제 거래 등록)
 
 ## 보안
 
