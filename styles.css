@@ -644,3 +644,52 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
 @media (min-width:921px){
   .bulk-bar{left:auto;right:24px;bottom:20px;width:440px}
 }
+
+/* ── 월간 달력 보기 (거래내역 탭) ── */
+.cal-card{padding:14px 12px 12px;overflow:hidden}
+.cal-stats{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.cal-stat{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11.5px;color:var(--sub);background:#f8fafc;border:1px solid var(--line);border-radius:999px;padding:4px 10px;max-width:100%;line-height:1.35}
+.cal-stat-k{font-weight:700;color:var(--muted)}
+.cal-stat b{color:var(--text);font-weight:800}
+.cal-stat small{color:var(--muted);font-size:10.5px}
+.cal-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-bottom:4px}
+.cal-head span{text-align:center;font-size:11px;font-weight:800;color:var(--muted);padding:2px 0}
+.cal-head .sun{color:#e5484d}
+.cal-head .sat{color:var(--blue)}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.cal-cell{display:flex;flex-direction:column;align-items:stretch;gap:1px;min-width:0;min-height:46px;height:auto;border:1px solid transparent;background:#fff;border-radius:9px;padding:4px 2px 3px;text-align:center;color:var(--text);cursor:pointer}
+.cal-cell.empty{border:0;background:transparent;cursor:default;pointer-events:none}
+.cal-cell:hover{background:#f5f8ff}
+.cal-d{font-size:11.5px;font-weight:800;line-height:1.15;letter-spacing:-.02em}
+.cal-cell.sun .cal-d{color:#e5484d}
+.cal-cell.sat .cal-d{color:var(--blue)}
+.cal-amts{display:flex;flex-direction:column;gap:1px;min-width:0}
+.cal-exp,.cal-inc{display:block;font-size:9.5px;font-weight:700;line-height:1.2;letter-spacing:-.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-exp{color:var(--text)}
+.cal-inc{color:var(--blue)}
+.cal-cell.today{border-color:#b7d4ff;background:var(--blue-bg)}
+.cal-cell.today .cal-d{background:var(--blue);color:#fff;border-radius:999px;display:inline-block;align-self:center;min-width:19px;padding:1px 4px}
+.cal-cell.selected{border-color:var(--blue);background:var(--blue-bg);box-shadow:0 0 0 2px var(--blue-weak)}
+.cal-cell.selected.today{border-color:var(--blue)}
+.cal-hint{margin:8px 2px 0;font-size:11px;color:var(--muted);line-height:1.4}
+.cal-day{margin-top:14px}
+@media (max-width:380px){
+  .cal-exp,.cal-inc{font-size:9px}
+  .cal-cell{min-height:42px}
+}
+
+/* ── 확인함 초고속 정리 (일괄 정리 바 · 원클릭 칩 · 스와이프) ── */
+.review-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+.review-auto-rule{height:38px;padding:0 12px;font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:12px;margin:0;white-space:nowrap}
+.review-toolbar .btn{flex:1 1 auto;min-height:38px;height:auto;white-space:normal;line-height:1.25;padding:8px 12px;font-size:13px}
+.review-quick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.qcat-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:#fff;color:var(--text);border-radius:999px;padding:7px 11px;font-size:12.5px;font-weight:700;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.qcat-chip:active{transform:scale(.97)}
+.qcat-chip.rec{border-color:var(--blue);background:var(--blue);color:#fff;font-weight:800;box-shadow:0 2px 6px rgba(49,130,246,.28)}
+.qcat-chip.rec .qcat-star{font-size:10px;font-weight:800;background:rgba(255,255,255,.24);border-radius:999px;padding:1px 5px;letter-spacing:0}
+.qcat-chip.cancel{border-color:#ffd0c7;background:#fff5f2;color:#c2410c;font-weight:800}
+.review-card{position:relative;touch-action:pan-y}
+.review-card.swiping{transition:none}
+.review-card.swipe-right{background:#f0fbf3;box-shadow:0 0 0 2px #b8e6c5,var(--shadow)}
+.review-card.swipe-left{background:#f6f8fb;box-shadow:0 0 0 2px #d5dbe3,var(--shadow)}
+.review-card.removing{opacity:0;transform:scale(.965);pointer-events:none;transition:opacity .16s ease,transform .16s ease}

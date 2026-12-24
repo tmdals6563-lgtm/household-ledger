@@ -20,6 +20,7 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | `favicon.svg` | 파비콘 (아이콘 원본 디자인) |
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |
 | `supabase/user_prefs_sync.sql` | (선택) 설정 클라우드 동기화용 SQL — Supabase SQL Editor에 한 번 실행 (재실행 안전, 기존 테이블/RPC 미변경). 미실행 시 앱은 "로컬 전용" 으로 정상 동작 |
+| `supabase/fix_import_canceled.sql` | (선택) 명세서 가져오기 취소건이 DB에 `canceled=false`로 저장된 문제를 고치는 2단계 SQL 가이드 — ①함수·컬럼 읽기 전용 확인 ②취소일 메모 거래 일괄 보정 UPDATE ③`ledger_import_bulk` 본문 패치 조각(직접 실행하지 말고 단계별로 SQL Editor에서 실행) |
 
 ## 기기에만 저장되는 설정 (localStorage) · 선택 클라우드 동기화
 

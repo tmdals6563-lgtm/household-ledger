@@ -346,7 +346,8 @@
     accounts: [], cats: [], rules: [], installments: [], tx: [], review: [], me: null,
     trend: null, prefs: loadPrefs(), offline: false,
     tplFromList: false, installForce: false,
-    txView: 'list', mExpand: {}, cancelFixBusy: false,
+    txView: 'list', mExpand: {}, cancelFixBusy: false, calDay: null,
+    reviewAutoRule: loadReviewAutoRule(), rvQuickBusy: false,
     bulkMode: false, bulkSel: {}, rvBulkMode: false, rvBulkSel: {}, bulkBusy: false,
     similarHidden: loadSimilarHidden(), similarBusy: false,
     filters: { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false, cancel: 'all' },
@@ -611,6 +612,15 @@
   }
   function saveSimilarHidden() {
     try { localStorage.setItem('ledger.similarHidden.v1', JSON.stringify(S.similarHidden || [])); } catch (e) { }
+  }
+
+  /* 확인함 '규칙 자동 학습' 토글 — 기본 ON (localStorage에 기억) */
+  function loadReviewAutoRule() {
+    try { return localStorage.getItem('ledger.reviewAutoRule.v1') !== '0'; }
+    catch (e) { return true; }
+  }
+  function saveReviewAutoRule() {
+    try { localStorage.setItem('ledger.reviewAutoRule.v1', S.reviewAutoRule ? '1' : '0'); } catch (e) { }
   }
 
   function txRowHTML(t) {
@@ -1665,6 +1675,7 @@
     if (scope === 'rv') return S.review || [];
     let filtered = applyFilters(S.tx);
     if (S.txView === 'merchant') filtered = filtered.filter(t => !isTxCanceled(t) && t.type === 'expense');
+    if (S.txView === 'calendar' && S.calDay) filtered = filtered.filter(t => dateKey(t.occurred_at) === S.calDay);
     return filtered;
   }
   function bulkAllSelected(scope) {
@@ -1760,8 +1771,280 @@
     render();
   }
 
+  /* ═══════════════ 월간 달력 보기 (거래내역 탭) ═══════════════
+     현재 선택된 연·월(S.month)·현재 필터를 그대로 반영한다.
+     날짜 칸 합계는 취소·이체 제외(지출·수입), 날짜를 누르면 그날 거래(취소 포함)가 아래에 펼쳐진다. */
+  function calCompact(n) {
+    n = Math.round(num(n));
+    if (n <= 0) return '0';
+    if (n >= 100000000) { const eok = n / 100000000; return (eok >= 10 ? Math.round(eok) : Math.round(eok * 10) / 10) + '억'; }
+    if (n >= 10000) { const man = n / 10000; return (man >= 100 ? Math.round(man) : Math.round(man * 10) / 10) + '만'; }
+    return fmt(n);
+  }
+  function calendarDayMap(filtered) {
+    const map = new Map();
+    for (const t of (filtered || [])) {
+      if (!t || isTxCanceled(t) || t.type === 'transfer') continue;
+      const ds = dateKey(t.occurred_at);
+      let o = map.get(ds); if (!o) { o = { exp: 0, inc: 0 }; map.set(ds, o); }
+      if (t.type === 'expense') o.exp += num(t.amount);
+      else if (t.type === 'income') o.inc += num(t.amount);
+    }
+    return map;
+  }
+  function calendarHTML() {
+    const filtered = applyFilters(S.tx);
+    const expTotal = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'expense').map(t => t.amount));
+    const incTotal = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'income').map(t => t.amount));
+    const byDay = calendarDayMap(filtered);
+    const [y, mo] = S.month.split('-').map(Number);
+    const dim = daysInMonth(S.month);
+    const firstDow = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
+    const today = todayKST();
+    const nowM = nowMonthKST();
+    const sel = (S.calDay && S.calDay.slice(0, 7) === S.month) ? S.calDay : null;
+    let maxDs = '', maxExp = 0;
+    for (let d = 1; d <= dim; d++) {
+      const ds = `${S.month}-${pad(d)}`;
+      const o = byDay.get(ds); const e = o ? o.exp : 0;
+      if (e > maxExp) { maxExp = e; maxDs = ds; }
+    }
+    let noSpendDays = null, lastCountDay = 0;
+    if (S.month === nowM) lastCountDay = Number(today.slice(8, 10));
+    else if (S.month < nowM) lastCountDay = dim;
+    if (lastCountDay > 0) {
+      noSpendDays = 0;
+      for (let d = 1; d <= lastCountDay; d++) {
+        const o = byDay.get(`${S.month}-${pad(d)}`);
+        if (!o || o.exp === 0) noSpendDays++;
+      }
+    }
+    const summary = `<div class="tx-summary" id="tx-summary">
+      <span>지출 <b class="num">${won(expTotal)}</b> · 수입 <b class="num">${won(incTotal)}</b></span>
+      <span>조건 <b class="num">${filtered.length}</b>건</span>
+      <span class="tx-summary-sort">취소·이체 제외 · ${esc(monthLabel(S.month))}</span>
+    </div>`;
+    const cells = [];
+    for (let i = 0; i < firstDow; i++) cells.push('<span class="cal-cell empty" aria-hidden="true"></span>');
+    for (let d = 1; d <= dim; d++) {
+      const ds = `${S.month}-${pad(d)}`;
+      const o = byDay.get(ds) || { exp: 0, inc: 0 };
+      const dow = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+      const cls = ['cal-cell'];
+      if (dow === 0) cls.push('sun');
+      if (dow === 6) cls.push('sat');
+      if (ds === today) cls.push('today');
+      if (ds === sel) cls.push('selected');
+      cells.push(`<button type="button" class="${cls.join(' ')}" data-act="cal-select" data-day="${ds}" aria-pressed="${ds === sel}" aria-label="${d}일${o.exp ? ' 지출 ' + won(o.exp) : ''}${o.inc ? ' 수입 ' + won(o.inc) : ''}">
+        <span class="cal-d">${d}</span>
+        <span class="cal-amts">${o.exp ? `<span class="cal-exp">−${calCompact(o.exp)}</span>` : ''}${o.inc ? `<span class="cal-inc">+${calCompact(o.inc)}</span>` : ''}</span>
+      </button>`);
+    }
+    const maxBadge = maxDs
+      ? `<span class="cal-stat"><span class="cal-stat-k">최대 지출일</span><b>${niceDate(maxDs)}</b> · ${won(maxExp)}</span>`
+      : `<span class="cal-stat"><span class="cal-stat-k">최대 지출일</span><b>없음</b></span>`;
+    const zeroBadge = noSpendDays == null ? ''
+      : `<span class="cal-stat"><span class="cal-stat-k">무지출</span><b>${noSpendDays}일</b>${S.month === nowM ? ` <small>(1~${lastCountDay}일)</small>` : ''}</span>`;
+    let html = `${summary}
+    <section class="card cal-card" id="calendar-card" aria-label="${esc(monthLabel(S.month))} 달력">
+      <div class="cal-stats" id="cal-stats">${maxBadge}${zeroBadge}</div>
+      <div class="cal-head" aria-hidden="true">${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
+      <div class="cal-grid" id="cal-grid">${cells.join('')}</div>
+      <p class="cal-hint">날짜를 누르면 그날 거래가 아래에 펼쳐져요 · 칸 합계는 취소·이체 제외</p>
+    </section>`;
+    if (sel) {
+      const dayRows = filtered.filter(t => dateKey(t.occurred_at) === sel)
+        .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
+      const o = byDay.get(sel) || { exp: 0, inc: 0 };
+      const canceledN = dayRows.filter(t => isTxCanceled(t)).length;
+      const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
+      const sumTxt = [o.exp ? '지출 ' + won(o.exp) : '', o.inc ? '수입 ' + won(o.inc) : '', canceledN ? `취소 ${canceledN}건` : ''].filter(Boolean).join(' · ');
+      html += `<div class="cal-day" id="cal-day-detail" data-day="${sel}">
+        <div class="tx-date-head"><span>${niceDate(sel)} · ${dayRows.length}건</span><span class="sum">${sumTxt}</span></div>
+        ${dayRows.length ? `<div class="tx-group">${dayRows.map(rowFn).join('')}</div>` : `<div class="card"><div class="empty" style="padding:22px">이 날은 거래가 없어요</div></div>`}
+      </div>`;
+    }
+    return html;
+  }
+
+  /* ═══════════════ 확인함 초고속 정리 (원클릭 칩 · 추천 일괄 정리 · 규칙 자동 학습) ═══════════════ */
+  function recentExpenseCats(limit) {
+    const tally = new Map();
+    for (const t of (S.tx || [])) {
+      if (!t || isTxCanceled(t) || t.type !== 'expense' || !t.category_id) continue;
+      tally.set(t.category_id, (tally.get(t.category_id) || 0) + 1);
+    }
+    const out = [];
+    for (const [id] of Array.from(tally.entries()).sort((a, b) => b[1] - a[1])) {
+      const c = S.cats.find(x => x.id === id && x.kind !== 'income');
+      if (c && !out.some(x => x.id === c.id)) out.push(c);
+      if (out.length >= limit) break;
+    }
+    if (out.length < limit) {
+      for (const c of S.cats) {
+        if (c.kind === 'income' || out.some(x => x.id === c.id)) continue;
+        out.push(c);
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  }
+  function reviewQuickCatOf(t) {
+    if (!t || t.type === 'transfer' || isTxCanceled(t)) return null;
+    const c = suggestCategory(t.merchant);
+    return (c && S.cats.some(x => x.id === c.id)) ? c : null;
+  }
+  function reviewQuickHTML(t) {
+    if (isTxCanceled(t)) {
+      return `<div class="review-quick" aria-label="빠른 정리"><button type="button" class="qcat-chip cancel" data-act="rev-quick-cancel" data-id="${t.id}">취소로 정리</button></div>`;
+    }
+    if (t.type === 'transfer') return '';
+    const rec = reviewQuickCatOf(t);
+    const out = [];
+    if (rec) out.push(`<button type="button" class="qcat-chip rec" data-act="rev-quick-cat" data-id="${t.id}" data-cat="${esc(rec.id)}"><span class="qcat-star">추천</span>${esc((rec.icon ? rec.icon + ' ' : '') + rec.name)}</button>`);
+    for (const c of recentExpenseCats(rec ? 4 : 5)) {
+      if (rec && c.id === rec.id) continue;
+      out.push(`<button type="button" class="qcat-chip" data-act="rev-quick-cat" data-id="${t.id}" data-cat="${esc(c.id)}">${esc((c.icon ? c.icon + ' ' : '') + c.name)}</button>`);
+    }
+    return out.length ? `<div class="review-quick" aria-label="빠른 카테고리">${out.join('')}</div>` : '';
+  }
+  function reviewSuggestionList() {
+    const out = [];
+    for (const t of (S.review || [])) {
+      const c = reviewQuickCatOf(t);
+      if (c) out.push({ t, cat: c });
+    }
+    return out;
+  }
+  function reviewBulkTargets() {
+    return reviewSuggestionList().filter(m => !!m.t.account_id && num(m.t.amount) > 0);
+  }
+  function sameRuleMerchant(r, merchant) {
+    const m = String(merchant || '').trim().toLowerCase();
+    if (!m) return false;
+    const key = String(r.merchant_key || r.merchant || '').trim().toLowerCase();
+    const label = String(r.merchant_label || '').trim().toLowerCase();
+    return key === m || label === m;
+  }
+  // 같은 가맹점 규칙이 이미 있으면 건너뛰고, 없을 때만 ledger_rule_save 로 저장
+  async function learnMerchantRule(merchant, catId) {
+    const mer = String(merchant || '').trim();
+    if (!mer || !catId) return false;
+    if ((S.rules || []).some(r => sameRuleMerchant(r, mer))) return false;
+    try {
+      const r = await rpc('ledger_rule_save', { p_token: S.token, p_merchant: mer, p_category_id: catId });
+      if (r && r.ok !== false) {
+        S.rules = (S.rules || []).concat([{ merchant_key: mer.toLowerCase(), merchant_label: mer, category_id: catId }]);
+        return true;
+      }
+    } catch (e) { if (e instanceof AuthError) throw e; }
+    return false;
+  }
+  // 확인함 카드 원클릭 분류 — 즉시 저장(+규칙 학습) 후 카드가 0.2초 안에 사라진다
+  async function quickClassifyReview(id, catId) {
+    const t = (S.review || []).find(x => x.id === id);
+    const cat = S.cats.find(c => c.id === catId);
+    if (!t || !cat) return;
+    if (t.type === 'transfer') { toast('이체 거래는 카테고리를 지정할 수 없어요', true); return; }
+    const accSel = document.getElementById('rev-acc-' + id);
+    const accId = t.account_id || (accSel ? accSel.value : '');
+    if (!accId) { toast('계좌·카드를 먼저 선택해 주세요', true); return; }
+    if (!(num(t.amount) > 0)) { toast('금액을 확인해 주세요', true); return; }
+    const merEl = document.getElementById('rev-mer-' + id);
+    const mer = ((merEl && merEl.value.trim()) || t.merchant || '').trim();
+    const patch = { category_id: catId, needs_review: false };
+    if (!t.account_id) patch.account_id = accId;
+    if (mer && mer !== (t.merchant || '')) patch.merchant = mer;
+    const card = document.querySelector(`.review-card[data-review-id="${id}"]`);
+    if (card && card.classList.contains('removing')) return;
+    if (card) card.classList.add('removing');
+    try {
+      const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: id, p_tx: patch });
+      if (!r || r.ok === false) throw new Error((r && r.error) || '저장에 실패했어요');
+    } catch (e) {
+      if (card) card.classList.remove('removing');
+      if (e instanceof AuthError) throw e;
+      toast(e && e.message ? e.message : '저장에 실패했어요', true);
+      return;
+    }
+    t.category_id = catId; t.needs_review = false;
+    if (patch.merchant) t.merchant = mer;
+    if (patch.account_id) t.account_id = accId;
+    S.review = S.review.filter(x => x.id !== id);
+    if (S.reviewAutoRule) { try { await learnMerchantRule(mer, catId); } catch (e) { if (e instanceof AuthError) throw e; } }
+    await new Promise(res => setTimeout(res, 180));
+    try { await loadAll(); } catch (e) { handleErr(e); }
+    toast(`'${cat.name}'로 정리했어요`);
+    render();
+  }
+  async function quickCancelReview(id) {
+    const t = (S.review || []).find(x => x.id === id);
+    if (!t) return;
+    const card = document.querySelector(`.review-card[data-review-id="${id}"]`);
+    if (card && card.classList.contains('removing')) return;
+    if (card) card.classList.add('removing');
+    try {
+      const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: id, p_tx: { canceled: true, needs_review: false } });
+      if (!r || r.ok === false) throw new Error((r && r.error) || '저장에 실패했어요');
+    } catch (e) {
+      if (card) card.classList.remove('removing');
+      if (e instanceof AuthError) throw e;
+      toast(e && e.message ? e.message : '저장에 실패했어요', true);
+      return;
+    }
+    t.canceled = true; t.needs_review = false;
+    S.review = S.review.filter(x => x.id !== id);
+    await new Promise(res => setTimeout(res, 180));
+    try { await loadAll(); } catch (e) { handleErr(e); }
+    toast('취소로 정리했어요');
+    render();
+  }
+  async function quickClassifyAllReview() {
+    if (S.rvQuickBusy) return;
+    const all = reviewSuggestionList();
+    const list = reviewBulkTargets();
+    const skipped = all.length - list.length;
+    if (!list.length) { toast(skipped ? '계좌·금액이 비어 있는 거래뿐이에요. 카드에서 먼저 선택해 주세요' : '추천 카테고리가 있는 거래가 없어요', skipped > 0); return; }
+    const lines = list.slice(0, 10).map(m => `· ${m.t.merchant || '(가맹점 미확인)'} → ${m.cat.name}`);
+    if (list.length > 10) lines.push(`· … 외 ${list.length - 10}건`);
+    if (skipped) lines.push(`· 계좌·금액 확인이 필요한 ${skipped}건은 건너뜀`);
+    const ask = `추천 카테고리로 ${list.length}건을 한 번에 정리할까요?\n\n${lines.join('\n')}\n\n규칙 자동 학습: ${S.reviewAutoRule ? '켜짐 — 같은 가맹점 규칙도 저장' : '꺼짐'}`;
+    if (!confirm(ask)) return;
+    S.rvQuickBusy = true; render();
+    let ok = 0, fail = 0; const ruleTargets = new Map();
+    try {
+      for (const m of list) {
+        const t = m.t;
+        try {
+          const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: m.cat.id, needs_review: false } });
+          if (r && r.ok !== false) {
+            t.category_id = m.cat.id; t.needs_review = false;
+            S.review = S.review.filter(x => x.id !== t.id);
+            ok++;
+            if (S.reviewAutoRule && t.merchant) ruleTargets.set(t.merchant, m.cat.id);
+          } else fail++;
+        } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+      }
+      for (const [mer, cid] of ruleTargets) {
+        try { await learnMerchantRule(mer, cid); } catch (e) { if (e instanceof AuthError) throw e; }
+      }
+    } finally { S.rvQuickBusy = false; }
+    try { await loadAll(); } catch (e) { handleErr(e); }
+    const base = fail ? `${ok}건을 추천 카테고리로 정리 · ${fail}건 실패` : `${ok}건을 추천 카테고리로 한 번에 정리했어요`;
+    toast(skipped ? `${base} · ${skipped}건 건너뜀` : base, fail > 0);
+    render();
+  }
+  function reviewToolbarHTML() {
+    const n = reviewBulkTargets().length;
+    return `<div class="review-toolbar" id="review-toolbar">
+      <label class="check review-auto-rule" title="카테고리를 지정하면 같은 가맹점 자동 분류 규칙도 함께 저장해요"><input type="checkbox" id="rv-auto-rule" data-change="rv-auto-rule" ${S.reviewAutoRule ? 'checked' : ''}> 규칙 자동 학습</label>
+      <button type="button" class="btn btn-sm btn-primary rv-quick-all" data-act="rv-quick-all" ${(n && !S.rvQuickBusy) ? '' : 'disabled'}>${S.rvQuickBusy ? '정리하는 중…' : `추천 있는 건 일괄 정리 (${n}건)`}</button>
+    </div>`;
+  }
+
   function txResultsHTML() {
     if (S.txView === 'merchant') return merchantGroupsHTML();
+    if (S.txView === 'calendar') return calendarHTML();
     const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
     const filtered = applyFilters(S.tx);
     const f = S.filters;
@@ -1869,6 +2152,7 @@
       <div class="seg tx-view-switch" role="tablist" aria-label="거래 보기 방식">
         <button class="${(S.txView || 'list') === 'list' ? 'on' : ''}" data-act="tx-view" data-val="list" role="tab" aria-selected="${(S.txView || 'list') === 'list'}">목록 보기</button>
         <button class="${S.txView === 'merchant' ? 'on' : ''}" data-act="tx-view" data-val="merchant" role="tab" aria-selected="${S.txView === 'merchant'}">결제처별 모아보기</button>
+        <button class="${S.txView === 'calendar' ? 'on' : ''}" data-act="tx-view" data-val="calendar" role="tab" aria-selected="${S.txView === 'calendar'}">달력 보기</button>
       </div>
       <button class="btn btn-sm ${S.bulkMode ? 'btn-primary' : ''}" data-act="tx-bulk-toggle">${S.bulkMode ? '선택 관리 종료' : '선택 관리'}</button>
       ${S.bulkMode ? `<button class="btn btn-sm btn-select-all" data-act="tx-bulk-select-all">${bulkSelectAllLabel('tx')}</button>` : ''}
@@ -1991,6 +2275,7 @@
           <label class="check"><input type="checkbox" id="rev-rem-${t.id}" checked> 이 가맹점 기억하기</label>
         </div>
       </div>
+      ${reviewQuickHTML(t)}
       <div class="review-foot">
         <span style="font-size:12px;color:var(--muted)">${t.source === 'import' ? '명세서 가져오기' : '알림 자동입력'} · ${esc((am[t.account_id] && am[t.account_id].name) || '계좌 미지정')}</span>
         <div class="review-actions">
@@ -2011,6 +2296,7 @@
         <button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button>
       </div>
     </div>
+    ${S.review.length ? reviewToolbarHTML() : ''}
     ${similarBannerHTML(S.review, 'review')}
     ${S.review.length ? S.review.map(reviewCardHTML).join('') : `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`}${bulkBarHTML('rv')}`;
   }
@@ -2551,11 +2837,21 @@
       case 'tab': {
         S.tab = safeTab(el.dataset.tab); closeModal(); render(); window.scrollTo(0, 0); break;
       }
-      case 'month-prev': S.month = addMonth(S.month, -1); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
-      case 'month-next': S.month = addMonth(S.month, 1); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
-      case 'month-now': S.month = nowMonthKST(); await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-prev': S.month = addMonth(S.month, -1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-next': S.month = addMonth(S.month, 1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-now': S.month = nowMonthKST(); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'set-filter': S.filters[el.dataset.key] = el.dataset.val; render(); break;
-      case 'tx-view': S.txView = el.dataset.val === 'merchant' ? 'merchant' : 'list'; render(); break;
+      case 'tx-view': S.txView = el.dataset.val === 'merchant' ? 'merchant' : el.dataset.val === 'calendar' ? 'calendar' : 'list'; render(); break;
+      case 'cal-select': {
+        const ds = el.dataset.day || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) break;
+        S.calDay = S.calDay === ds ? null : ds;
+        const box = $('#tx-results'); if (box) box.innerHTML = txResultsHTML(); else render();
+        break;
+      }
+      case 'rev-quick-cat': await quickClassifyReview(el.dataset.id, el.dataset.cat); break;
+      case 'rev-quick-cancel': await quickCancelReview(el.dataset.id); break;
+      case 'rv-quick-all': await quickClassifyAllReview(); break;
       case 'mg-toggle': {
         const k = el.dataset.key;
         if (S.mExpand[k]) delete S.mExpand[k]; else S.mExpand[k] = true;
@@ -3068,42 +3364,118 @@
     if (Math.hypot(x - lpState.x, y - lpState.y) > LONG_PRESS_MOVE_PX) clearLpState(true);
   }
 
+  /* ═══════════════ 확인함 카드 스와이프 (모바일 터치)
+     - 오른쪽 스와이프(수평 70px 이상): 추천 카테고리로 즉시 확정
+     - 왼쪽 스와이프: 건너뛰기 — 카드를 목록 맨 뒤로 보냄(서버 변경 없음)
+     - 세로 움직임이 더 크면 스와이프로 보지 않고 스크롤에 맡긴다. */
+  const SWIPE_MIN_PX = 70;
+  const SWIPE_START_PX = 12;
+  let swipeState = null;
+  let lastSwipeAt = 0;
+
+  function reviewCardForSwipe(target) {
+    if (!target || !target.closest) return null;
+    if (target.closest('input, select, textarea, label, button, a')) return null;
+    return target.closest('.review-card[data-review-id]');
+  }
+  function beginSwipe(target, x, y) {
+    if (S.rvBulkMode) return;
+    const card = reviewCardForSwipe(target);
+    if (!card) return;
+    swipeState = { card, id: String(card.dataset.reviewId || ''), x, y, dx: 0, mode: '' };
+  }
+  function moveSwipe(x, y) {
+    if (!swipeState) return;
+    const dx = x - swipeState.x, dy = y - swipeState.y;
+    if (!swipeState.mode) {
+      if (Math.abs(dx) < SWIPE_START_PX && Math.abs(dy) < SWIPE_START_PX) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+        swipeState.mode = 'h';
+        clearLpState(true); // 가로 스와이프 시작 → 롱프레스 취소
+      } else {
+        swipeState = null; return; // 세로 스크롤에 맡김
+      }
+    }
+    swipeState.dx = dx;
+    const clamped = Math.max(-120, Math.min(120, dx));
+    swipeState.card.style.transform = `translateX(${clamped}px)`;
+    swipeState.card.classList.add('swiping');
+    swipeState.card.classList.toggle('swipe-right', dx > 0);
+    swipeState.card.classList.toggle('swipe-left', dx < 0);
+  }
+  function endSwipe() {
+    if (!swipeState) return;
+    const st = swipeState; swipeState = null;
+    if (st.mode !== 'h') return;
+    if (st.card) {
+      st.card.classList.remove('swiping', 'swipe-right', 'swipe-left');
+      st.card.style.transform = '';
+    }
+    lastSwipeAt = Date.now();
+    if (st.dx >= SWIPE_MIN_PX) {
+      const t = (S.review || []).find(x => x.id === st.id);
+      if (!t) return;
+      if (isTxCanceled(t) || t.type === 'transfer') { toast('이 거래는 스와이프로 분류할 수 없어요'); return; }
+      const c = suggestCategory(t.merchant);
+      if (!c || !S.cats.some(x => x.id === c.id)) { toast('추천 카테고리가 없어요', true); return; }
+      quickClassifyReview(st.id, c.id).catch(handleErr);
+    } else if (st.dx <= -SWIPE_MIN_PX) {
+      const t = (S.review || []).find(x => x.id === st.id);
+      if (!t) return;
+      S.review = (S.review || []).filter(x => x.id !== st.id).concat([t]);
+      render();
+      toast('맨 뒤로 보냈어요');
+    }
+  }
+
   if (window.PointerEvent) {
     document.addEventListener('pointerdown', ev => {
       if (ev.button != null && ev.button !== 0) return;
       if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
       beginLongPress(ev.target, ev.clientX, ev.clientY);
+      beginSwipe(ev.target, ev.clientX, ev.clientY);
     });
-    document.addEventListener('pointermove', ev => moveLongPress(ev.clientX, ev.clientY), { passive: true });
-    document.addEventListener('pointerup', () => clearLpState(true));
-    document.addEventListener('pointercancel', () => clearLpState(true));
+    document.addEventListener('pointermove', ev => {
+      moveLongPress(ev.clientX, ev.clientY);
+      moveSwipe(ev.clientX, ev.clientY);
+    }, { passive: true });
+    document.addEventListener('pointerup', () => { clearLpState(true); endSwipe(); });
+    document.addEventListener('pointercancel', () => { clearLpState(true); endSwipe(); });
   } else {
     document.addEventListener('touchstart', ev => {
       if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
       const t = ev.touches && ev.touches[0]; if (!t) return;
       beginLongPress(ev.target, t.clientX, t.clientY);
+      beginSwipe(ev.target, t.clientX, t.clientY);
     }, { passive: true });
     document.addEventListener('touchmove', ev => {
-      const t = ev.touches && ev.touches[0]; if (t) moveLongPress(t.clientX, t.clientY);
+      const t = ev.touches && ev.touches[0]; if (!t) return;
+      moveLongPress(t.clientX, t.clientY);
+      moveSwipe(t.clientX, t.clientY);
     }, { passive: true });
-    document.addEventListener('touchend', () => clearLpState(true), { passive: true });
-    document.addEventListener('touchcancel', () => clearLpState(true), { passive: true });
+    document.addEventListener('touchend', () => { clearLpState(true); endSwipe(); }, { passive: true });
+    document.addEventListener('touchcancel', () => { clearLpState(true); endSwipe(); }, { passive: true });
     document.addEventListener('mousedown', ev => {
       if (ev.button != null && ev.button !== 0) return;
       if (lastLongPressAt && Date.now() - lastLongPressAt > 60) lastLongPressAt = 0;
       beginLongPress(ev.target, ev.clientX, ev.clientY);
+      beginSwipe(ev.target, ev.clientX, ev.clientY);
     });
-    document.addEventListener('mousemove', ev => moveLongPress(ev.clientX, ev.clientY), { passive: true });
-    document.addEventListener('mouseup', () => clearLpState(true));
+    document.addEventListener('mousemove', ev => {
+      moveLongPress(ev.clientX, ev.clientY);
+      moveSwipe(ev.clientX, ev.clientY);
+    }, { passive: true });
+    document.addEventListener('mouseup', () => { clearLpState(true); endSwipe(); });
   }
   window.addEventListener('scroll', () => clearLpState(true), { passive: true, capture: true });
   document.addEventListener('contextmenu', ev => {
     if (longPressRow(ev.target)) ev.preventDefault();
   });
 
-  // 롱프레스 직후의 click 1회만 무시 (거래 수정 모달 열림·체크박스 중복 토글 방지)
+  // 롱프레스·스와이프 직후의 click 1회만 무시 (거래 수정 모달 열림·칩 중복 탭 방지)
   document.addEventListener('click', ev => {
-    if (lastLongPressAt && Date.now() - lastLongPressAt < 600) {
+    if ((lastLongPressAt && Date.now() - lastLongPressAt < 600)
+      || (lastSwipeAt && Date.now() - lastSwipeAt < 300)) {
       lastLongPressAt = 0;
       ev.preventDefault();
       ev.stopPropagation();
@@ -3139,6 +3511,7 @@
       else if (k === 'f-sort') { S.filters.sort = el.value; render(); }
       else if (k === 'f-cancel') { S.filters.cancel = el.value; render(); }
       else if (k === 'f-excluded') { S.filters.excluded = !!el.checked; render(); }
+      else if (k === 'rv-auto-rule') { S.reviewAutoRule = !!el.checked; saveReviewAutoRule(); toast(S.reviewAutoRule ? '규칙 자동 학습을 켰어요' : '규칙 자동 학습을 껐어요'); }
       else if (k === 'tx-type') { syncTxFields(); }
       else if (k === 'acc-kind') { syncAccFields(); }
       else if (k === 'import-file') { const f = el.files && el.files[0]; if (f) await handleImportFile(f); }
