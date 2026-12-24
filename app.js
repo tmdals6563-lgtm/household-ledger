@@ -2432,7 +2432,7 @@
   function normHeader(s) { return String(s ?? '').replace(/[\s()\[\]{}_\-\/·.,:]/g, '').toLowerCase(); }
   function trimCell(v) {
     if (v == null) return '';
-    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    if (v instanceof Date) { const p = datePartsOf(v); return `${p.y}-${pad(p.mo)}-${pad(p.d)}`; }
     return String(v).trim().slice(0, 30);
   }
 
@@ -2486,43 +2486,156 @@
     return { date: `${y}-${pad(m)}-${pad(d)}`, time: time || null };
   }
 
+  /* ── 명세서 셀 값 정규화 도우미 (전각·보이지 않는 문자·래퍼 객체 방어) ── */
+  function unwrapCell(v) {
+    if (v instanceof Date || v == null) return v;
+    if (typeof v === 'object') {
+      for (const k of ['v', 'w', 'text', 'value']) {
+        if (v[k] != null && v[k] !== v) return unwrapCell(v[k]);
+      }
+      return '';
+    }
+    return v;
+  }
+
+  function normLooseText(v) {
+    v = unwrapCell(v);
+    if (v == null || v instanceof Date) return '';
+    let s = String(v);
+    // 전각 영숫자·구분자(０-９, －, ／, ． 등) → 반각
+    s = s.replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    // NBSP·제로폭·전각 공백·제어문자 → 일반 공백
+    s = s.replace(/[\u00A0\u1680\u2000-\u200D\u2028\u2029\u202F\u205F\u3000\uFEFF]/g, ' ');
+    s = s.replace(/[\u0000-\u001F\u007F]/g, ' ');
+    // 다양한 대시(‐–—―−ㆍ) → '-'
+    s = s.replace(/[\u2010-\u2015\u2212\u2043\u318D]/g, '-');
+    return s;
+  }
+
+  function cellTextOf(v) {
+    v = unwrapCell(v);
+    if (v == null) return '';
+    if (v instanceof Date) {
+      if (isNaN(v)) return '';
+      const p = datePartsOf(v);
+      const str = `${p.y}-${pad(p.mo)}-${pad(p.d)}`;
+      return (p.h || p.mi || p.s) ? `${str} ${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}` : str;
+    }
+    return String(v);
+  }
+
+  /* SheetJS(cellDates)는 같은 날짜 셀도 읽는 경로에 따라 UTC 자정 Date(2026-12-24T00:00Z) 또는
+   * 로컬(KST) 자정 Date(2026-12-23T15:00Z)를 만든다 → 자정에 해당하는 쪽을 벽시계로 사용
+   * (KST 자정 Date를 UTC로 읽어 하루 밀리는 문제 방지) */
+  function datePartsOf(v) {
+    const u = { y: v.getUTCFullYear(), mo: v.getUTCMonth() + 1, d: v.getUTCDate(), h: v.getUTCHours(), mi: v.getUTCMinutes(), s: v.getUTCSeconds() };
+    const l = { y: v.getFullYear(), mo: v.getMonth() + 1, d: v.getDate(), h: v.getHours(), mi: v.getMinutes(), s: v.getSeconds() };
+    const uMid = u.h === 0 && u.mi === 0 && u.s === 0;
+    const lMid = l.h === 0 && l.mi === 0 && l.s === 0;
+    if (lMid && !uMid) return l;
+    if (u.y < 1900 && l.y < 1900) return l; // 시각만 있는 Date(1899-12-30/31)는 로컬 벽시계가 원래 시각
+    return u;
+  }
+
   function parseLedgerDate(v) {
+    v = unwrapCell(v);
     if (v == null || v === '') return null;
-    if (v instanceof Date && !isNaN(v)) {
-      const time = (v.getUTCHours() || v.getUTCMinutes()) ? `${pad(v.getUTCHours())}:${pad(v.getUTCMinutes())}:${pad(v.getUTCSeconds())}` : null;
-      return mkDate(v.getUTCFullYear(), v.getUTCMonth() + 1, v.getUTCDate(), time);
+    if (v instanceof Date) {
+      if (isNaN(v)) return null;
+      const p = datePartsOf(v);
+      if (p.y < 1900) return null; // 시각만 있는 Date(1899-12-30/31)는 날짜가 아님
+      const time = (p.h || p.mi || p.s) ? `${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}` : null;
+      return mkDate(p.y, p.mo, p.d, time);
     }
-    if (typeof v === 'number' && v > 20000 && v < 80000) {
-      const o = XLSX.SSF.parse_date_code(v);
-      if (o) return mkDate(o.y, o.m, o.d, (o.H || o.M) ? `${pad(o.H)}:${pad(o.M)}:${pad(Math.floor(o.S || 0))}` : null);
+    if (typeof v === 'number' && isFinite(v)) {
+      if (v > 20000 && v < 80000) { // Excel 날짜 일련번호 (정수·소수 포함)
+        const o = XLSX.SSF.parse_date_code(v);
+        if (o) return mkDate(o.y, o.m, o.d, (o.H || o.M || o.S) ? `${pad(o.H)}:${pad(o.M)}:${pad(Math.floor(o.S || 0))}` : null);
+      }
+      v = String(Math.round(v * 1e6) / 1e6); // 20261224 처럼 숫자로 붙은 날짜는 문자열로
     }
-    let s = String(v).trim();
+    let s = normLooseText(v).trim();
+    if (!s) return null;
     if (/^\d{5}(\.\d+)?$/.test(s)) {
       const o = XLSX.SSF.parse_date_code(Number(s));
-      if (o) return mkDate(o.y, o.m, o.d, null);
+      if (o) {
+        const r = mkDate(o.y, o.m, o.d, (o.H || o.M || o.S) ? `${pad(o.H)}:${pad(o.M)}:${pad(Math.floor(o.S || 0))}` : null);
+        if (r) return r;
+      }
     }
     let time = null;
-    const tm = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-    if (tm) { time = `${pad(tm[1])}:${pad(tm[2])}:${pad(tm[3] || '00')}`; s = s.replace(tm[0], ' '); }
+    const setTime = (h, mi, sec) => {
+      h = Number(h); mi = Number(mi); sec = Number(sec || 0);
+      if (h >= 0 && h < 24 && mi >= 0 && mi < 60 && sec >= 0 && sec < 60) time = `${pad(h)}:${pad(mi)}:${pad(sec)}`;
+    };
+    let tm = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (tm) { setTime(tm[1], tm[2], tm[3]); s = s.replace(tm[0], ' '); }
+    else {
+      tm = s.match(/(\d{1,2})\s*시\s*(\d{1,2})\s*분(?:\s*(\d{1,2})\s*초)?/);
+      if (tm) { setTime(tm[1], tm[2], tm[3]); s = s.replace(tm[0], ' '); }
+    }
+    // 2026년 12월 24일 → 2026. 12. 24
     s = s.replace(/[년월]/g, '.').replace(/일/g, ' ').replace(/\s+/g, ' ').trim();
-    let m = s.match(/^(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
-    if (m) return mkDate(m[1], m[2], m[3], time);
-    m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-    if (m) return mkDate(m[1], m[2], m[3], time);
-    m = s.match(/^(\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
-    if (m) return mkDate('20' + m[1], m[2], m[3], time);
-    m = s.match(/^(\d{1,2})[.\-\/](\d{1,2})$/);
-    if (m) return mkDate(new Date(Date.now() + 9 * 3600e3).getUTCFullYear(), m[1], m[2], time);
+    const SEP = '\\s*[.\\-\\/]\\s*';
+    const ok = (y, m, d) => mkDate(y, m, d, time);
+    const curYear = () => new Date(Date.now() + 9 * 3600e3).getUTCFullYear();
+    const expandYear = y => { y = String(y); return y.length <= 2 ? String(2000 + Number(y)) : y; };
+    let m;
+    // 2026. 12. 24 · 2026-12-24 · 2026/12/24 · 2026.12.24. · 2026년 12월 24일
+    m = s.match(new RegExp(`^(\\d{4})${SEP}(\\d{1,2})${SEP}(\\d{1,2})(?!\\d)`));
+    if (m) { const r = ok(m[1], m[2], m[3]); if (r) return r; }
+    // 2026 12 24
+    m = s.match(/^(\d{4})\s+(\d{1,2})\s+(\d{1,2})(?!\d)/);
+    if (m) { const r = ok(m[1], m[2], m[3]); if (r) return r; }
+    // 20261224 · 202612241430 · 20261224143012
+    m = s.match(/^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})?)?(?!\d)/);
+    if (m) {
+      if (!time && m[4] != null) setTime(m[4], m[5], m[6] || 0);
+      const r = ok(m[1], m[2], m[3]); if (r) return r;
+    }
+    // 영문 월: Dec 24, 2026 · December 24 2026 · Dec. 24, 26
+    const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const monRe = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+    const monNum = k => MON[String(k).toLowerCase().slice(0, 3)];
+    m = s.match(new RegExp(`^${monRe}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s*(\\d{2,4})(?!\\d)`, 'i'));
+    if (m) { const r = ok(expandYear(m[3]), monNum(m[1]), m[2]); if (r) return r; }
+    m = s.match(new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?[\\s.\\-\\/]*${monRe}\\.?\\s*,?\\s*(\\d{2,4})(?!\\d)`, 'i'));
+    if (m) { const r = ok(expandYear(m[3]), monNum(m[2]), m[1]); if (r) return r; }
+    m = s.match(new RegExp(`^(\\d{4})[\\s.\\-\\/]*${monRe}\\.?[\\s.\\-\\/]+(\\d{1,2})(?!\\d)`, 'i'));
+    if (m) { const r = ok(m[1], monNum(m[2]), m[3]); if (r) return r; }
+    // 26. 12. 24 · 26-12-24 · 26/12/24
+    m = s.match(new RegExp(`^(\\d{2})${SEP}(\\d{1,2})${SEP}(\\d{1,2})(?!\\d)`));
+    if (m) { const r = ok(expandYear(m[1]), m[2], m[3]); if (r) return r; }
+    // 12/24/2026 · 12-24-2026 · 12.24.2026 (MM/DD/YYYY — 앞자리가 12 초과면 DD/MM로 해석)
+    m = s.match(new RegExp(`^(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{4})(?!\\d)`));
+    if (m) {
+      const a = Number(m[1]), b = Number(m[2]);
+      const r = (a > 12 && b <= 12) ? ok(m[3], b, a) : ok(m[3], a, b);
+      if (r) return r;
+    }
+    m = s.match(new RegExp(`^(\\d{1,2})${SEP}(\\d{1,2})${SEP}(\\d{2})(?!\\d)`));
+    if (m) {
+      const a = Number(m[1]), b = Number(m[2]);
+      const r = (a > 12 && b <= 12) ? ok(expandYear(m[3]), b, a) : ok(expandYear(m[3]), a, b);
+      if (r) return r;
+    }
+    // 연도 없는 M/D (예: 12/24) → 올해
+    m = s.match(new RegExp(`^(\\d{1,2})${SEP}(\\d{1,2})(?!\\d)`));
+    if (m) { const r = ok(curYear(), m[1], m[2]); if (r) return r; }
+    // 라벨이 앞에 붙은 경우(예: '승인일 2026-12-24') 마지막으로 본문에서 검색
+    m = s.match(new RegExp(`(?:^|[^\\d])(\\d{4})${SEP}(\\d{1,2})${SEP}(\\d{1,2})(?!\\d)`));
+    if (m) { const r = ok(m[1], m[2], m[3]); if (r) return r; }
     return null;
   }
 
   function parseLedgerAmount(v) {
+    v = unwrapCell(v);
     if (v == null || v === '') return null;
     if (typeof v === 'number') {
       if (!isFinite(v) || v === 0) return null;
       return { amount: Math.round(Math.abs(v)), negative: v < 0 };
     }
-    let s = String(v).trim().replace(/[₩원\s,]/g, '');
+    let s = normLooseText(v).trim().replace(/[₩￦원\s,]/g, '');
     let neg = false;
     if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
     if (s.startsWith('-')) { neg = true; s = s.slice(1); }
@@ -2534,9 +2647,10 @@
   }
 
   function parseMonths(v) {
+    v = unwrapCell(v);
     if (v == null || v === '') return 1;
     if (typeof v === 'number') { const n = Math.round(v); return (n >= 2 && n <= 60) ? n : 1; }
-    const s = String(v).trim();
+    const s = normLooseText(v).trim();
     if (!s || /일시불|일시/.test(s)) return 1;
     const m = s.match(/(\d{1,2})\s*개월/) || s.match(/^(\d{1,2})$/);
     if (m) { const n = Number(m[1]); if (n >= 2 && n <= 60) return n; }
@@ -2545,8 +2659,13 @@
 
   // 승인시각 — '14:30:12', '143012', '14:30', Excel 시간 일련값(0~1) 등을 HH:MM:SS 로 정리
   function parseLedgerTime(v) {
+    v = unwrapCell(v);
     if (v == null || v === '') return null;
-    if (v instanceof Date && !isNaN(v)) return `${pad(v.getUTCHours())}:${pad(v.getUTCMinutes())}:${pad(v.getUTCSeconds())}`;
+    if (v instanceof Date) {
+      if (isNaN(v)) return null;
+      const p = datePartsOf(v);
+      return `${pad(p.h)}:${pad(p.mi)}:${pad(p.s)}`;
+    }
     if (typeof v === 'number' && isFinite(v)) {
       if (v >= 0 && v < 1) {
         const sec = Math.round(v * 86400);
@@ -2555,49 +2674,71 @@
       if (v >= 1 && v < 240000) return parseLedgerTime(String(Math.round(v)).padStart(6, '0').slice(-6));
       return null;
     }
-    const s = String(v).trim();
+    const s = normLooseText(v).trim();
     if (!s) return null;
     let m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
     if (m) { const h = Number(m[1]), mi = Number(m[2]), sec = Number(m[3] || 0); return (h < 24 && mi < 60 && sec < 60) ? `${pad(h)}:${pad(mi)}:${pad(sec)}` : null; }
-    m = s.match(/^(\d{1,2})시\s*(\d{1,2})분(?:\s*(\d{1,2})초)?/);
-    if (m) { const h = Number(m[1]), mi = Number(m[2]), sec = Number(m[3] || 0); return (h < 24 && mi < 60 && sec < 60) ? `${pad(h)}:${pad(mi)}:${pad(sec)}` : null; }
+    m = s.match(/^(?:오전|오후|AM|PM)?\s*(\d{1,2})\s*시\s*(\d{1,2})\s*분(?:\s*(\d{1,2})\s*초)?/i);
+    if (m) { let h = Number(m[1]); const mi = Number(m[2]), sec = Number(m[3] || 0); if (/오후|PM/i.test(s) && h < 12) h += 12; return (h < 24 && mi < 60 && sec < 60) ? `${pad(h)}:${pad(mi)}:${pad(sec)}` : null; }
     m = s.match(/^(\d{2})(\d{2})(\d{2})$/);
     if (m) { const h = Number(m[1]), mi = Number(m[2]), sec = Number(m[3]); return (h < 24 && mi < 60 && sec < 60) ? `${m[1]}:${m[2]}:${m[3]}` : null; }
+    m = s.match(/^(\d{1,2})(\d{2})(\d{2})$/);
+    if (m) { const h = Number(m[1]), mi = Number(m[2]), sec = Number(m[3]); return (h < 24 && mi < 60 && sec < 60) ? `${pad(h)}:${pad(mi)}:${pad(sec)}` : null; }
     m = s.match(/^(\d{2})(\d{2})$/);
     if (m) { const h = Number(m[1]), mi = Number(m[2]); return (h < 24 && mi < 60) ? `${m[1]}:${m[2]}:00` : null; }
     return null;
   }
 
-  function parseImportRow(row, mapping) {
-    const get = k => (mapping[k] != null && mapping[k] >= 0) ? row[mapping[k]] : null;
-    const d = parseLedgerDate(get('date'));
-    if (!d) return { skip: '날짜 인식 실패' };
-    let a = parseLedgerAmount(get('amount'));
+  // 건너뛴 행 사유에 실제 셀 값을 함께 표시(모르는 형식이 또 나오면 바로 확인 가능)
+  function skipReason(label, ...values) {
+    let shown = '';
+    for (const v of values) {
+      const t = cellTextOf(v).replace(/\s+/g, ' ').trim();
+      if (t) { shown = t; break; }
+    }
+    if (!shown) return label;
+    return `${label} ("${shown.length > 24 ? shown.slice(0, 24) + '…' : shown}")`;
+  }
+
+  function parseImportRow(row, mapping, fmtRow) {
+    const rawAt = k => (mapping[k] != null && mapping[k] >= 0) ? row[mapping[k]] : null;
+    const fmtAt = k => (fmtRow && mapping[k] != null && mapping[k] >= 0) ? fmtRow[mapping[k]] : null;
+    const getText = k => {
+      const rv = rawAt(k), fv = fmtAt(k);
+      if (rv instanceof Date) return (fv != null && fv !== '') ? String(fv) : cellTextOf(rv);
+      const v = (rv != null && rv !== '') ? unwrapCell(rv) : (fv != null ? unwrapCell(fv) : '');
+      return v == null ? '' : (v instanceof Date ? cellTextOf(v) : String(v));
+    };
+    // 엑셀에 실제로 보이는 문자열(fmt, raw:false)을 먼저 — SheetJS가 HTML .xls의 날짜/시각 문자열을
+    // Date로 바꿀 때 타임존이 뒤틀리는 경우가 있어 표시 문자열이 가장 정확. 실패 시 raw(Date·직렬값) 폴백.
+    const d = parseLedgerDate(fmtAt('date')) || parseLedgerDate(rawAt('date'));
+    if (!d) return { skip: skipReason('날짜 인식 실패', rawAt('date'), fmtAt('date')) };
+    const amountAt = k => parseLedgerAmount(rawAt(k)) || parseLedgerAmount(fmtAt(k));
+    let a = amountAt('amount');
     let forcedType = null;
     if (!a) {
-      const outV = parseLedgerAmount(get('amount_out'));
-      const inV = parseLedgerAmount(get('amount_in'));
+      const outV = amountAt('amount_out');
+      const inV = amountAt('amount_in');
       if (outV) { a = { amount: outV.amount, negative: false }; forcedType = 'expense'; }
       else if (inV) { a = { amount: inV.amount, negative: false }; forcedType = 'income'; }
     }
-    if (!a) return { skip: '금액 인식 실패' };
-    const merchant = String(get('merchant') ?? '').replace(/\s+/g, ' ').trim() || null;
-    const colTime = parseLedgerTime(get('time'));
+    if (!a) return { skip: skipReason('금액 인식 실패', rawAt('amount'), fmtAt('amount')) };
+    const merchant = getText('merchant').replace(/\s+/g, ' ').trim() || null;
+    const colTime = parseLedgerTime(fmtAt('time')) || parseLedgerTime(rawAt('time'));
     const time = d.time || colTime || null;
-    const kindRaw = String(get('kind') ?? '').trim();
-    const useKind = String(get('useKind') ?? '').replace(/\s+/g, ' ').trim();
-    const cardKind = String(get('cardKind') ?? '').trim();
-    const approval = String(get('approval') ?? '').trim();
-    const cancelDateRaw = get('cancelDate');
-    const cancelDateTxt = String(cancelDateRaw == null ? '' : cancelDateRaw).trim();
+    const kindRaw = getText('kind').trim();
+    const useKind = getText('useKind').replace(/\s+/g, ' ').trim();
+    const cardKind = getText('cardKind').trim();
+    const approval = getText('approval').trim();
+    const cancelDateTxt = getText('cancelDate').trim();
     const cancelDate = ['', '-', '–', '0', 'null', '없음'].includes(cancelDateTxt) ? '' : cancelDateTxt;
     const cancelFlag = !!cancelDate || /취소/.test(kindRaw) || /취소/.test(useKind);
-    const kindStr = [kindRaw, useKind, String(get('memo') ?? '')].join(' ');
-    const months = Math.max(parseMonths(get('months')), parseMonths(kindStr));
+    const kindStr = [kindRaw, useKind, getText('memo')].join(' ');
+    const months = Math.max(parseMonths(rawAt('months')), parseMonths(fmtAt('months')), parseMonths(kindStr));
     let type = 'expense';
     let canceled = false;
     const memoParts = [];
-    const memoRaw = get('memo') != null ? String(get('memo')).trim() : '';
+    const memoRaw = getText('memo').trim();
     if (memoRaw) memoParts.push(memoRaw);
     if (forcedType === 'income') { type = 'income'; }
     else if (forcedType === 'expense') { type = 'expense'; }
@@ -2622,18 +2763,24 @@
     const st = S.importState;
     const ws = st.workbook.Sheets[st.sheetName];
     st.rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: true });
-    const det = detectHeader(st.rows);
+    // 엑셀에 실제로 보이는 문자열(raw:false)도 함께 보관 — Date·직렬값 파싱 실패 시 폴백
+    st.fmtRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: true });
+    const detRaw = detectHeader(st.rows);
+    const detFmt = detectHeader(st.fmtRows);
+    const det = (detFmt.score > detRaw.score) ? detFmt : detRaw;
     st.headerIdx = det.idx; st.mapping = det.mapping;
     st.parsed = computeImportParsed();
   }
 
   function computeImportParsed() {
     const st = S.importState; const out = [];
-    const rows = st.rows || [];
+    const rows = st.rows || []; const fmtRows = st.fmtRows || [];
     for (let i = st.headerIdx + 1; i < rows.length; i++) {
-      const row = rows[i];
-      if (!row || row.every(c => c === '' || c == null)) continue;
-      out.push(parseImportRow(row, st.mapping));
+      const row = rows[i]; const fmtRow = fmtRows[i];
+      const emptyRaw = !row || row.every(c => c === '' || c == null);
+      const emptyFmt = !fmtRow || fmtRow.every(c => c === '' || c == null);
+      if (emptyRaw && emptyFmt) continue;
+      out.push(parseImportRow(row || [], st.mapping, fmtRow || null));
     }
     return out;
   }
@@ -2661,9 +2808,25 @@
         text = text.replace(/^\uFEFF/, '');
         wb = XLSX.read(text, { type: 'string', raw: true });
       } else {
-        wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true });
+        // .xls/.xlsx — 확장자만 .xls인 HTML 표 파일(현대카드 등)도 SheetJS가 자동 판별
+        try {
+          wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true, cellText: true, cellNF: true });
+        } catch (e1) { wb = null; }
+        const first = (wb && wb.SheetNames && wb.SheetNames.length) ? wb.Sheets[wb.SheetNames[0]] : null;
+        const usable = !!(first && Object.keys(first).some(k => k[0] !== '!'));
+        if (!usable) {
+          // 텍스트(HTML/표)로 재시도 — UTF-8 우선, 실패 시 EUC-KR(CP949)
+          let text;
+          try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+          catch (e2) { text = new TextDecoder('euc-kr').decode(buf); }
+          text = text.replace(/^\uFEFF/, '');
+          try {
+            const wbText = XLSX.read(text, { type: 'string', cellDates: true });
+            if (wbText && wbText.SheetNames && wbText.SheetNames.length) wb = wbText;
+          } catch (e3) { /* 아래에서 빈 시트 오류로 처리 */ }
+        }
       }
-      if (!wb.SheetNames.length) throw new Error('시트를 찾지 못했어요');
+      if (!wb || !wb.SheetNames || !wb.SheetNames.length) throw new Error('시트를 찾지 못했어요');
       st.fileName = file.name; st.workbook = wb; st.sheets = wb.SheetNames; st.sheetName = wb.SheetNames[0];
       loadImportSheet();
       // 카드종류·카드명 열의 실제 값(예: '현대카드 M')까지 계좌 키워드 매칭에 사용
