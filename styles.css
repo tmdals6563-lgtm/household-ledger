@@ -1280,3 +1280,44 @@ body.modal-open{overscroll-behavior:none}
   .topbar-actions{gap:4px}
   .topbar-actions .btn-sm{padding:6px 11px}
 }
+
+/* ═══════════════ v25: 점검 P1·P2 수정 (긴 이름 레이아웃 · 터치 영역 · 대비 · 큰 금액 가드) ═══════════════ */
+/* ── P1-2 긴 카테고리명·가맹점명에서 가로 넘침 방지 ── */
+.review-title{min-width:0;overflow-wrap:anywhere;word-break:break-word}
+.settings-grid{grid-template-columns:minmax(0,1fr)}
+.settings-grid > *{min-width:0}
+.cb-edit-list{min-width:0}
+.cb-edit-row{min-width:0}
+.cb-edit-name{min-width:0;max-width:100%;flex-wrap:wrap;overflow-wrap:anywhere;word-break:break-word}
+.cb-edit-name .cat-ico{flex:none}
+.v20-ct-row{min-width:0}
+.v20-ct-top{flex-wrap:wrap;min-width:0}
+.v20-ct-top b{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+.v20-ct-top > span{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:right}
+
+/* ── P1-4 핵심 터치 영역 36~44px ── */
+.rv-group-head{min-height:44px;padding:6px 0}
+.v20-alloc-chip{padding:0 0 0 10px;min-height:36px}
+.v20-alloc-chip button{width:36px;height:36px;min-width:36px;display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:13px;line-height:1}
+.card-more{min-height:36px;display:inline-flex;align-items:center;padding:0 2px}
+.month-nav button{width:40px;height:40px}
+.qcat-chip{min-height:40px;padding:8px 12px}
+.rv-group-excl{height:40px!important;min-height:40px!important}
+.rvq-check{width:36px;height:36px;margin-top:0}
+.rvq-cat{height:40px}
+.rvq-selbtns .btn{min-height:40px}
+
+/* ── P2-3 명도 대비 4.5:1 이상 ── */
+.input::placeholder{color:#5f6b78;opacity:1}
+.dup-item-meta{color:var(--sub)}
+.annual-summary small{color:var(--sub)}
+.cat-edit-note{color:var(--sub)}
+
+/* ── P2-4 큰 금액(1조+) 히어로·지표 줄바꿈 가드 ── */
+.hero-card{overflow-wrap:anywhere}
+.hero-value{font-size:clamp(24px,8.4vw,38px);line-height:1.16;overflow-wrap:anywhere;word-break:break-word}
+.hero-stat b{white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.metric{min-width:0}
+.metric .m-value{overflow-wrap:anywhere}
+.v20-usable-main{min-width:0}
+.v20-u-value{overflow-wrap:anywhere}

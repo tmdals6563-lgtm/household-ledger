@@ -3140,8 +3140,13 @@
     let ok = 0, fail = 0, k = 0;
     const ruleTargets = new Map();
     const doneIds = new Set();
-    try {
-      for (const it of targets) {
+    // v25: 87건 같은 대량 정리는 4개씩 제한 병렬로 — 순차 대비 체감 속도 개선, 실패·인증 오류 처리는 그대로
+    const CONCURRENCY = 4;
+    let abortErr = null;
+    const queue = targets.slice();
+    const worker = async () => {
+      while (queue.length && !abortErr) {
+        const it = queue.shift();
         const t = it.t; const catId = m.catPick[it.id];
         try {
           const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: catId, needs_review: false } });
@@ -3151,10 +3156,14 @@
             const mer = String(t.merchant || '').trim();
             if (autoRule && mer) ruleTargets.set(mer, catId);
           } else fail++;
-        } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+        } catch (e) { if (e instanceof AuthError) { abortErr = e; return; } fail++; }
         k++;
         if (btn) btn.textContent = `처리 중 (${k}/${targets.length})...`;
       }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker()));
+      if (abortErr) throw abortErr;
       if (autoRule) {
         for (const [mer, cid] of ruleTargets) {
           try { await learnMerchantRule(mer, cid); } catch (e) { if (e instanceof AuthError) throw e; }
@@ -4381,7 +4390,10 @@
 
   /* ═══════════════ CSV / backup / templates ═══════════════ */
   function csvCell(v) {
-    const s = String(v == null ? '' : v);
+    // v25: 수식 인젝션 방어 — 숫자 타입(음수 금액 포함)은 그대로, 문자열 셀이 = + - @ \t \r 로 시작하면 ' 접두
+    if (typeof v === 'number') return isFinite(v) ? String(v) : '';
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function txToCSV(list, keepOrder) {
@@ -5654,20 +5666,27 @@
   function autoMap(headers) {
     const norm = headers.map(normHeader);
     const used = new Set(); const out = {};
-    for (const f of IMPORT_FIELDS) {
-      let bestJ = -1, bestS = 0;
-      norm.forEach((h, j) => {
-        if (!h || used.has(j)) return;
-        for (const syn of f.syn) {
-          const ns = normHeader(syn); let s = 0;
-          if (h === ns) s = 3;
-          else if (h.includes(ns)) s = 2;
-          else if (ns.includes(h) && h.length >= 2) s = 1;
-          if (s > bestS) { bestS = s; bestJ = j; }
-        }
-      });
-      if (bestJ >= 0 && bestS >= 1) { out[f.key] = bestJ; used.add(bestJ); }
-      else out[f.key] = -1;
+    for (const f of IMPORT_FIELDS) out[f.key] = -1;
+    // v25: 정확 일치(1차) → 부분 일치(2차) 두 바퀴 — 일반 '금액' 헤더가 앞선 필드(출금액·입금액)의
+    //      부분 일치(syn.includes(h))로 먼저 먹히지 않고 amount(단일 금액)에 정확히 배정되도록.
+    for (const exactOnly of [true, false]) {
+      for (const f of IMPORT_FIELDS) {
+        if (out[f.key] >= 0) continue;
+        let bestJ = -1, bestS = 0;
+        norm.forEach((h, j) => {
+          if (!h || used.has(j)) return;
+          for (const syn of f.syn) {
+            const ns = normHeader(syn); let s = 0;
+            if (h === ns) { if (exactOnly) s = 3; }
+            else if (!exactOnly) {
+              if (h.includes(ns)) s = 2;
+              else if (ns.includes(h) && h.length >= 2) s = 1;
+            }
+            if (s > bestS) { bestS = s; bestJ = j; }
+          }
+        });
+        if (bestJ >= 0 && bestS >= 1) { out[f.key] = bestJ; used.add(bestJ); }
+      }
     }
     return out;
   }
@@ -5955,10 +5974,11 @@
     const memoParts = [];
     const memoRaw = getText('memo').trim();
     if (memoRaw) memoParts.push(memoRaw);
-    if (forcedType === 'income') { type = 'income'; }
-    else if (forcedType === 'expense') { type = 'expense'; }
-    else if (cancelFlag) { type = 'expense'; canceled = true; memoParts.push(cancelDate ? `취소일 ${cancelDate}` : '명세서 취소'); }
+    // v25: 구분=취소·음수 환불 행을 강제 유형(출금/입금)보다 먼저 판별 — 지출로 오분류되지 않게
+    if (cancelFlag) { type = 'expense'; canceled = true; memoParts.push(cancelDate ? `취소일 ${cancelDate}` : '명세서 취소'); }
     else if (a.negative || /취소|환불/.test(kindStr)) { type = 'income'; memoParts.push('명세서 취소·환불'); }
+    else if (forcedType === 'income') { type = 'income'; }
+    else if (forcedType === 'expense') { type = 'expense'; }
     if (cardKind) memoParts.push(cardKind);
     if (useKind && !cancelFlag) memoParts.push(useKind);
     if (approval) memoParts.push('승인 ' + approval);
