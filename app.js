@@ -42,12 +42,26 @@
     return `5회 연속 틀려서 약 ${mins}분 뒤 다시 시도할 수 있어요`;
   }
 
+  /* ═══════════════ v26: 월 마감 잠금 도우미 ═══════════════
+     lockedMonths(["YYYY-MM"])에 들어 있는 달의 거래는 읽기 전용으로 보호한다.
+     조용히 무시하지 않고, 왜 막혔는지 항상 같은 문구로 알려준다. */
+  function isMonthLocked(m) { return (S.prefs.lockedMonths || []).includes(String(m)); }
+  function monthOfTx(t) { return t && t.occurred_at ? dateKey(t.occurred_at).slice(0, 7) : ''; }
+  function monthOfLocalInput(v) { return /^\d{4}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 7) : ''; }
+  function isTxLocked(t) { return isMonthLocked(monthOfTx(t)); }
+  function lockMsg(m, action) {
+    const base = `${m}는 마감 잠금된 달이에요.`;
+    return action === 'add'
+      ? `${base} 거래내역에서 잠금을 해제한 뒤 추가하세요.`
+      : `${base} 거래내역에서 잠금을 해제한 뒤 수정하세요.`;
+  }
+
   /* ═══════════════ local prefs (localStorage) ═══════════════
      DB 스키마를 바꾸지 않고 월 목표 예산·카드 목표 실적·결제일 보완값·
      실적 제외 목록·고정 템플릿을 이 기기에만 저장한다. */
   const PREF_KEY = 'ledger.prefs.v1';
   function defaultPrefs() {
-    return { v: 1, budget: 0, categoryBudgets: {}, cardSettings: {}, excludeIds: [], templates: [], tplDone: {}, installDismissed: false, updatedAt: '' };
+    return { v: 1, budget: 0, categoryBudgets: {}, cardSettings: {}, excludeIds: [], templates: [], tplDone: {}, lockedMonths: [], installDismissed: false, updatedAt: '' };
   }
   function sanitizeTemplate(v) {
     if (!v || typeof v !== 'object') return null;
@@ -87,6 +101,7 @@
       }
     }
     if (Array.isArray(raw.excludeIds)) p.excludeIds = Array.from(new Set(raw.excludeIds.map(String).filter(Boolean)));
+    if (Array.isArray(raw.lockedMonths)) p.lockedMonths = Array.from(new Set(raw.lockedMonths.map(String).filter(s => /^\d{4}-\d{2}$/.test(s)))).sort();
     if (Array.isArray(raw.templates)) p.templates = raw.templates.slice(0, 200).map(sanitizeTemplate).filter(Boolean);
     if (raw.tplDone && typeof raw.tplDone === 'object') {
       for (const [k, arr] of Object.entries(raw.tplDone)) {
@@ -113,7 +128,7 @@
   }
   function exportablePrefs() {
     const p = S.prefs;
-    return { budget: p.budget || 0, categoryBudgets: p.categoryBudgets || {}, cardSettings: p.cardSettings || {}, excludeIds: p.excludeIds || [], templates: p.templates || [], tplDone: p.tplDone || {} };
+    return { budget: p.budget || 0, categoryBudgets: p.categoryBudgets || {}, cardSettings: p.cardSettings || {}, excludeIds: p.excludeIds || [], templates: p.templates || [], tplDone: p.tplDone || {}, lockedMonths: p.lockedMonths || [] };
   }
   function isTxExcluded(id) { return !!id && S.prefs.excludeIds.includes(String(id)); }
   function setTxExcluded(id, excluded) {
@@ -170,12 +185,14 @@
     return {
       budget: num(p.budget), categoryBudgets: p.categoryBudgets || {}, cardSettings: p.cardSettings || {},
       excludeIds: p.excludeIds || [], templates: p.templates || [], tplDone: p.tplDone || {},
+      lockedMonths: p.lockedMonths || [],
     };
   }
   function hasLocalPrefData() {
     const p = S.prefs;
     return !!(num(p.budget) > 0 || Object.keys(p.categoryBudgets || {}).length || Object.keys(p.cardSettings || {}).length
-      || (p.excludeIds || []).length || (p.templates || []).length || Object.keys(p.tplDone || {}).length);
+      || (p.excludeIds || []).length || (p.templates || []).length || Object.keys(p.tplDone || {}).length
+      || (p.lockedMonths || []).length);
   }
   function prefsTimeMs(iso) { const t = Date.parse(iso || ''); return isFinite(t) ? t : 0; }
   function isMissingRpcError(e) {
@@ -413,11 +430,14 @@
       ['예상 잔액', '전월 잔액 + 이번 달 수입 − 이번 달 지출이에요. 위의 달 이동으로 월을 바꾸면 그 달 기준으로 다시 계산돼요.'],
       ['쓸 수 있는 돈', '예상 잔액에서 비가용자금(묶인 돈·예약금)을 뺀 금액이에요. 사업 경비 제외를 켜면 생활비 통계에서 사업 경비가 빠져요.'],
       ['월 목표 예산 · 카테고리별 예산', '설정의 월 목표 예산·카테고리별 예산에서 정하면 홈 카드에 진행률 막대와 초과 배지가 떠요.'],
+      ['다가오는 지출 D-Day 타임라인', '고정 템플릿 예정일과 카드 결제일을 오늘부터 31일 안에서 시간순으로 모아 보여줘요. 토·일은 다음 영업일을, 29~31일은 짧은 달의 말일을 보정해 표시하고, 남은 예정 지출이 현재 사용 가능 잔액보다 크면 잔액 부족 경고를 띄워요.'],
       ['연간 결산 리포트', '홈의 연간 결산 카드에서 연도별 총수입·총지출·저축률과 많이 쓴 카테고리 TOP 5를 볼 수 있어요.'],
       ['최근 6개월 추이', '카테고리별 월 추이에서 카테고리를 누르면 가맹점별로 펼쳐져요.'],
     ] },
     { id: 'tx', icon: '🧾', label: '거래', title: '거래내역 사용법', items: [
       ['세 가지 보기', '목록은 날짜별 거래, 모아보기는 결제처별 묶음(온라인쇼핑·주유소·카페·식당·편의점·교통·구독·병원), 달력은 날짜를 눌러 그날 거래를 펼쳐 봐요.'],
+      ['달력 소비 히트맵 · 무지출 스트릭', '달력 칸 색은 그날 지출(무지출 · ~1만 · ~5만 · 5만+)이에요. 위에는 이번 달 무지출 일수, 오늘까지 이어진 현재 무지출 스트릭, 이 달 최장 무지출 일수를 보여줘요. 미래 날짜는 세지 않고, 취소된 지출만 있는 날은 무지출로 봐요.'],
+      ['월 마감 잠금', '거래내역 위의 이 달 마감 잠금을 켜면 그 달 거래는 수정·삭제·추가·일괄 변경이 막혀요. 잠긴 달에서 바꾸려 하면 이유를 알려주고, 잠금을 해제하면 다시 편집할 수 있어요. 다른 달과 달력의 읽기 전용 안내는 그대로예요.'],
       ['길게 눌러 일괄 선택 (450ms)', '거래를 0.45초 길게 누르면 선택 관리가 켜져요. 여러 건을 골라 카테고리·계좌를 한 번에 바꾸거나 삭제하고, 전체 선택으로 지금 목록을 다 고를 수 있어요.'],
       ['취소건 정리', '메모에 취소일이 있는데 DB엔 아직 취소가 안 된 거래는 위 배너의 DB에 취소 반영을 누르면 한 번에 정리돼요. 필터에서 취소 제외·취소만 고를 수 있어요.'],
       ['중복 거래 정리', '같은 날 같은 금액이 두 건 이상이면 중복 의심 배너가 떠요. 정리를 누르면 묶음별로 남길 거래를 고르고 나머지를 지워요.'],
@@ -727,6 +747,20 @@
       <button data-act="month-prev" aria-label="이전 달">‹</button>
       <span class="m-label">${monthLabel(S.month)}</span>
       <button data-act="month-next" aria-label="다음 달">›</button>
+    </div>`;
+  }
+  /* v26: 월 마감 잠금 버튼·배너 — 잠긴 달이면 읽기 전용임을 항상 눈에 띄게 표시 */
+  function monthLockBtnHTML(m) {
+    const on = isMonthLocked(m);
+    return `<button type="button" class="btn btn-sm lock-btn ${on ? 'on' : ''}" data-act="month-lock-toggle" data-month="${esc(m)}" aria-pressed="${on ? 'true' : 'false'}">${on ? '🔒 마감됨 · 잠금 해제' : '이 달 마감 잠금'}</button>`;
+  }
+  function monthLockBarHTML(m) {
+    const on = isMonthLocked(m);
+    return `<div class="lock-bar ${on ? 'on' : ''}" id="month-lock-bar" data-locked="${on ? '1' : '0'}">
+      <span class="lock-bar-txt">${on
+      ? `🔒 <b>${esc(monthLabel(m))}(${esc(m)})</b>은 마감 잠금된 달이에요 · 거래 수정·삭제·추가·일괄 변경이 막혀 있어요`
+      : `🔓 ${esc(monthLabel(m))}은 아직 마감 전이에요 · 마감하면 이 달 거래를 읽기 전용으로 막아 둬요`}</span>
+      ${monthLockBtnHTML(m)}
     </div>`;
   }
 
@@ -1376,6 +1410,7 @@
     if (t.needs_review && !cx) badges.push('<span class="mini-badge review">확인 필요</span>');
     if (t.is_date_shared) badges.push('<span class="mini-badge date">💙 데이트</span>');
     if (isTxExcluded(t.id)) badges.push('<span class="mini-badge">실적 제외</span>');
+    if (isTxLocked(t)) badges.push('<span class="mini-badge lock">🔒 잠김</span>');
     if (window.LedgerV20 && !cx) { const vb = LedgerV20.bizBadgeHTML(t); if (vb) badges.push(vb); }
     if (t.installment_months > 1 && t.type === 'expense') badges.push(`<span class="mini-badge inst">${t.installment_months}개월</span>`);
     return `<span class="tx-ico" style="${bg ? `background:${bg}` : ''}">${esc(icon)}</span>
@@ -1767,12 +1802,13 @@
     const p = S.prefs;
     return `<section class="card" id="local-card">
       <div class="card-head"><h3 class="card-title">💾 이 기기에 저장된 설정</h3></div>
-      <p class="hint" style="margin-bottom:8px">DB 스키마는 그대로 두고, <b>월 목표 예산 · 카테고리별 예산 · 카드 목표 실적 · 결제일 보완값 · 실적 제외 목록 · 고정 템플릿</b>을 먼저 이 브라우저(localStorage)에 저장해요. 설정을 Supabase SQL과 함께 쓰면 폰·PC가 자동으로 동기화돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 JSON으로 백업해 두세요.</p>
+      <p class="hint" style="margin-bottom:8px">DB 스키마는 그대로 두고, <b>월 목표 예산 · 카테고리별 예산 · 카드 목표 실적 · 결제일 보완값 · 실적 제외 목록 · 고정 템플릿 · 마감 잠금한 달</b>을 먼저 이 브라우저(localStorage)에 저장해요. 설정을 Supabase SQL과 함께 쓰면 폰·PC가 자동으로 동기화돼요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 JSON으로 백업해 두세요.</p>
       <div class="kv"><span>월 목표 예산</span><b class="num">${p.budget ? won(p.budget) : '미설정'}</b></div>
       <div class="kv"><span>카테고리별 예산</span><b class="num">${Object.keys(p.categoryBudgets || {}).length}개</b></div>
       <div class="kv"><span>카드 실적 설정</span><b class="num">${Object.keys(p.cardSettings || {}).length}장</b></div>
       <div class="kv"><span>실적 제외 거래</span><b class="num">${p.excludeIds.length}건</b></div>
       <div class="kv"><span>고정 템플릿</span><b class="num">${p.templates.length}개</b></div>
+      <div class="kv"><span>마감 잠금한 달</span><b class="num">${(p.lockedMonths || []).length}개월</b></div>
       <div class="settings-actions">
         <button class="btn btn-sm btn-primary" data-act="prefs-backup">⬇️ JSON 설정 백업</button>
         <label class="btn btn-sm" for="prefs-file">⬆️ JSON 설정 복원<input type="file" id="prefs-file" data-change="prefs-file" accept=".json,application/json" style="display:none"></label>
@@ -2023,6 +2059,132 @@
       <p class="hint" style="margin-top:8px">${esc(monthLabel(nowMonthKST()))}부터 마지막 완납 월까지의 예상 상환액이에요. 완납 예정 월은 남은 회차 기준이에요.</p>`;
   }
 
+  /* ═══════════════ v26: 고정비·카드 결제일 D-Day 타임라인 & 잔액 부족 경고 ═══════════════
+     오늘(KST)부터 향후 31일 안에 오는 고정 지출 템플릿 예정일 + 카드 결제일을 시간순으로 모은다.
+     - 설정일이 토·일이면 다음 영업일 참고 배지, 29~31일이 짧은 달이면 말일 보정을 표시
+     - 이번 달 이미 등록된 템플릿(tplDone)은 완료 배지로 구분하고 남은 예정액에서 뺌
+     - 현재 사용 가능한 현금·입출금 잔액(은행·현금 잔액 합계 − 비가용자금)과 남은 예정 지출을 비교해 부족·여유를 표시 */
+  const DDAY_WINDOW_DAYS = 31;
+  function dsAdd(ds, n) {
+    const p = ds.split('-').map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10);
+  }
+  function dsDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00+09:00') - Date.parse(a + 'T00:00:00+09:00')) / 86400000); }
+  function dsDow(ds) { return new Date(ds + 'T12:00:00+09:00').getUTCDay(); }
+  function nextBizDay(ds) {
+    let d = ds, guard = 0;
+    while (guard < 7) { const w = dsDow(d); if (w !== 0 && w !== 6) return d; d = dsAdd(d, 1); guard++; }
+    return ds;
+  }
+  // 설정일(1~31)을 그 달 날짜로 보정 — 짧은 달이면 말일, 주말이면 다음 영업일 참고
+  function scheduledOcc(month, day) {
+    const dim = daysInMonth(month);
+    const orig = Math.max(1, Math.round(num(day)) || 1);
+    const clamped = orig > dim;
+    const date = `${month}-${pad(Math.min(orig, dim))}`;
+    const dow = dsDow(date);
+    const weekend = dow === 0 || dow === 6;
+    return { date, month, origDay: orig, clamped, weekend, dow, nextBiz: weekend ? nextBizDay(date) : '' };
+  }
+  function ddayTimeline() {
+    const today = todayKST(), end = dsAdd(today, DDAY_WINDOW_DAYS);
+    const m0 = today.slice(0, 7), mEnd = end.slice(0, 7);
+    const items = [];
+    // ① 고정 지출 템플릿 (수입 템플릿은 지출 타임라인에서 제외)
+    for (const t of (S.prefs.templates || [])) {
+      if (!t || t.type === 'income') continue;
+      let m = m0;
+      while (m <= mEnd) {
+        const sc = scheduledOcc(m, t.day);
+        if (sc.date >= today && sc.date <= end) {
+          const done = isTplDone(t.id, m);
+          items.push(Object.assign({
+            kind: 'template', key: `tpl:${t.id}:${m}`, id: t.id, name: t.name, amount: num(t.amount),
+            diff: dsDiff(today, sc.date), done, locked: isMonthLocked(m),
+            cat: catMap()[t.categoryId] || null, acc: accMap()[t.accountId] || null,
+          }, sc));
+        }
+        m = addMonth(m, 1);
+      }
+    }
+    // ② 카드 결제일 — 카드마다 가장 가까운 다음 결제일 하나만 (이번 달 사용액이 0원인 카드는 건너뜀)
+    for (const r of computeCardPerf().rows) {
+      const pd = Math.round(num(r.payDay));
+      if (!(pd >= 1 && pd <= 31)) continue;
+      if (num(r.nextPay) <= 0) continue;
+      const info = nextPayInfo(pd);
+      if (!info || info.diff > DDAY_WINDOW_DAYS) continue;
+      const m = info.date.slice(0, 7);
+      const sc = scheduledOcc(m, pd);
+      if (sc.date < today || sc.date > end) continue;
+      items.push(Object.assign({
+        kind: 'card', key: `card:${r.acc.id}:${m}`, id: r.acc.id, name: r.acc.name, amount: num(r.nextPay),
+        diff: dsDiff(today, sc.date), done: false, locked: isMonthLocked(m), card: r, cat: null, acc: null,
+      }, sc));
+    }
+    // 시간순(같은 날이면 카드 결제일 먼저, 그다음 이름순)
+    items.sort((a, b) => a.date.localeCompare(b.date)
+      || (a.kind === b.kind ? 0 : (a.kind === 'card' ? -1 : 1))
+      || String(a.name).localeCompare(String(b.name)));
+    const upcoming = items.filter(x => !x.done);
+    const remainingTotal = sum(upcoming.map(x => x.amount));
+    const st = computeStats();
+    const hasLiquid = S.accounts.some(a => !a.archived && (a.kind === 'bank' || a.kind === 'cash'));
+    // 현재 사용 가능한 현금·입출금 잔액 합계 = 은행·현금 잔액 합계 − 비가용자금 (기존 assets 계산 재사용)
+    const available = Math.max(0, num(st.liquidBalance) - num(st.nonAvailable));
+    return {
+      items, upcoming, remainingTotal, hasLiquid, available,
+      liquidBalance: st.liquidBalance, nonAvailable: st.nonAvailable,
+      shortfall: remainingTotal - available,
+    };
+  }
+  function ddayRowHTML(x) {
+    const ddayCls = x.diff === 0 ? 'today' : (x.diff <= 3 ? 'soon' : '');
+    const ddayTxt = x.diff === 0 ? 'D-DAY' : 'D-' + x.diff;
+    const md = ds => `${Number(ds.slice(5, 7))}/${Number(ds.slice(8, 10))}`;
+    const badges = [];
+    if (x.clamped) badges.push(`<span class="dday-badge clamp">말일 보정 · ${Number(x.month.slice(5, 7))}월은 ${Number(x.date.slice(8, 10))}일까지</span>`);
+    if (x.weekend) badges.push(`<span class="dday-badge weekend">주말 → 다음 영업일 ${md(x.nextBiz)}(${dowKR(x.nextBiz)}) 참고</span>`);
+    if (x.done) badges.push(`<span class="mini-badge done">✓ 완료</span>`);
+    if (x.locked && !x.done) badges.push(`<span class="mini-badge lock">🔒 마감 잠금</span>`);    const sub = x.kind === 'card'
+      ? `카드 결제일 · 결제 예정 ${won(x.amount)}`
+      : `고정 지출 · ${x.acc ? esc(x.acc.name) + (x.acc.archived ? ' (보관됨)' : '') : '계좌 미지정'}${x.cat ? ' · ' + esc((x.cat.icon ? x.cat.icon + ' ' : '') + x.cat.name) : ''}`;
+    const act = x.kind === 'card'
+      ? `<button type="button" class="btn btn-sm btn-ghost dday-act-btn" data-act="dday-card-perf" data-id="${esc(x.id)}">카드 실적 보기</button>`
+      : (x.done ? '' : `<button type="button" class="btn btn-sm btn-primary dday-act-btn" data-act="dday-register" data-id="${esc(x.id)}" data-month="${esc(x.month)}">바로 등록</button>`);
+    return `<div class="dday-row ${x.done ? 'done' : ''}" data-kind="${x.kind}" data-date="${esc(x.date)}" data-month="${esc(x.month)}" data-done="${x.done ? '1' : '0'}" data-key="${esc(x.key)}">
+      <div class="dday-when"><b class="dday-d ${ddayCls}">${ddayTxt}</b><span class="dday-date">${md(x.date)} (${dowKR(x.date)})</span></div>
+      <div class="dday-main">
+        <div class="dday-top"><b class="dday-name">${esc(x.name)}</b><span class="dday-amt num">${won(x.amount)}</span></div>
+        <div class="dday-sub">${sub}</div>
+        ${badges.length ? `<div class="dday-badges">${badges.join(' ')}</div>` : ''}
+      </div>
+      <div class="dday-act">${act}</div>
+    </div>`;
+  }
+  function ddayTimelineHTML() {
+    const tl = ddayTimeline();
+    const head = `<div class="card-head"><h3 class="card-title">⏰ 다가오는 지출 D-Day</h3><span class="card-more dday-range">오늘부터 31일 · ${tl.items.length}건</span></div>`;
+    if (!tl.items.length) {
+      return `<section class="card dday-card" id="dday-card">${head}
+        <div class="empty" style="padding:16px 10px;font-size:13px">오늘부터 31일 안에 예정된 고정 지출·카드 결제일이 없어요.<div style="margin-top:4px;font-size:12.5px">설정의 고정 템플릿에서 월세·구독료를 추가해 보세요.</div></div>
+      </section>`;
+    }
+    let warn;
+    const balSub = `현금·입출금 잔액 ${won(tl.liquidBalance)} · 비가용자금 ${won(tl.nonAvailable)} 제외`;
+    if (!tl.hasLiquid) {
+      warn = `<div class="dday-warn unknown" id="dday-balance-box" role="status"><b>계좌 잔액 미입력</b><span>남은 예정 지출 ${won(tl.remainingTotal)} · 자산·대출에서 은행·현금 계좌 잔액을 넣으면 부족 여부를 알려드려요</span></div>`;
+    } else if (tl.shortfall > 0) {
+      warn = `<div class="dday-warn short" id="dday-balance-box" role="status"><b>⚠️ 남은 예정 지출 ${won(tl.remainingTotal)} · 현재 잔액보다 ${won(tl.shortfall)} 부족</b><span>${esc(balSub)}</span></div>`;
+    } else {
+      warn = `<div class="dday-warn ok" id="dday-balance-box" role="status"><b>남은 예정 지출 ${won(tl.remainingTotal)} · 여유 ${won(-tl.shortfall)}</b><span>${esc(balSub)}</span></div>`;
+    }
+    return `<section class="card dday-card" id="dday-card">${head}${warn}
+      <div class="dday-list" id="dday-list">${tl.items.map(ddayRowHTML).join('')}</div>
+      <p class="hint dday-hint">고정 템플릿 예정일과 카드 결제일을 오늘부터 31일 안에서 시간순으로 모았어요. 토·일이면 다음 영업일을, 29~31일이면 짧은 달의 말일을 보정해요. 완료된 항목은 남은 예정 금액에서 빠져요.</p>
+    </section>`;
+  }
+
   /* ═══════════════ dashboard ═══════════════ */
   function dashboardHTML() {
     const st = computeStats();
@@ -2035,11 +2197,12 @@
     const dnum = daysInMonth(S.month);
     return `
     <div class="page-head">
-      <div><div class="page-title">대시보드</div><div class="page-sub">${monthLabel(S.month)} 가계부 요약</div></div>
-      <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}</div>
+      <div><div class="page-title">대시보드</div><div class="page-sub">${monthLabel(S.month)} 가계부 요약${isMonthLocked(S.month) ? ' · 🔒 마감 잠금된 달' : ''}</div></div>
+      <div class="head-actions">${monthNav()}${monthLockBtnHTML(S.month)}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}</div>
     </div>
     ${installBannerHTML()}
     ${helpBannerHTML('dashboard')}
+    ${monthLockBarHTML(S.month)}
     <section class="hero-card">
       <div class="hero-label">예상 잔액</div>
       <div class="hero-value num">${won(st.expectedBalance)}</div>
@@ -2051,6 +2214,7 @@
       </div>
     </section>
     ${LedgerV20.usableCardHTML(st)}
+    ${ddayTimelineHTML()}
     ${budgetCardHTML(st)}
     ${catBudgetCardHTML(st)}
     ${annualEntryHTML()}
@@ -2752,6 +2916,9 @@
     const list = isRv ? rvVisible() : S.tx;
     const chosen = list.filter(t => sel[t.id]);
     if (!chosen.length) return;
+    // v26: 마감 잠금된 달의 거래가 하나라도 섞여 있으면 일괄 변경 전체를 막고 이유를 알려준다
+    const lockedChosen = chosen.filter(isTxLocked);
+    if (lockedChosen.length) { toast(lockMsg(monthOfTx(lockedChosen[0]), 'edit'), true); return; }
     let catId = null, cat = null;
     if (mode === 'category') {
       const el = $('#bulk-cat'); catId = el ? el.value : '';
@@ -2798,33 +2965,58 @@
     }
     return map;
   }
+  /* v26: 소비 히트맵 4단계 — 무지출(0) · ~1만(1) · ~5만(2) · 5만+(3) */
+  function heatLevelOf(exp) {
+    const e = num(exp);
+    if (e <= 0) return 0;
+    if (e <= 10000) return 1;
+    if (e <= 50000) return 2;
+    return 3;
+  }
+  /* v26: 무지출 통계 — 지나온 날만 센다(이번 달은 오늘까지, 지난 달은 그 달 말일까지, 앞으로 올 달은 집계 안 함).
+     취소된 지출만 있는 날은 exp 합계가 0이라 무지출로 계산된다. */
+  function noSpendStats(byDay, month) {
+    const nowM = nowMonthKST(), today = todayKST();
+    const dim = daysInMonth(month);
+    let lastDay = 0, scope = 'past';
+    if (month === nowM) { lastDay = Number(today.slice(8, 10)); scope = 'today'; }
+    else if (month < nowM) { lastDay = dim; scope = 'month'; }
+    else return { scope: 'future', lastDay: 0, count: 0, current: 0, longest: 0, month };
+    let count = 0, run = 0, longest = 0;
+    const flags = [];
+    for (let d = 1; d <= lastDay; d++) {
+      const o = byDay.get(`${month}-${pad(d)}`);
+      const no = !o || num(o.exp) === 0;
+      flags.push(no);
+      if (no) { count++; run++; if (run > longest) longest = run; } else run = 0;
+    }
+    let current = 0;
+    for (let i = flags.length - 1; i >= 0 && flags[i]; i--) current++;
+    return { scope, lastDay, count, current, longest, month };
+  }
   function calendarHTML() {
     const filtered = applyFilters(S.tx);
+    const f = S.filters;
+    const filterActive = (f.type !== 'all') || (f.account !== 'all') || (f.cat !== 'all')
+      || !!String(f.q || '').trim() || !!f.excluded || ((f.cancel || 'all') !== 'all');
     const expTotal = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'expense').map(t => t.amount));
     const incTotal = sum(filtered.filter(t => !isTxCanceled(t) && t.type === 'income').map(t => t.amount));
-    const byDay = calendarDayMap(filtered);
+    // 히트맵·무지출 통계는 필터와 무관하게 이 달 전체 거래 기준(필터 때문에 무지출로 잘못 보이지 않게)
+    const allByDay = calendarDayMap(S.tx);
     const [y, mo] = S.month.split('-').map(Number);
     const dim = daysInMonth(S.month);
     const firstDow = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
     const today = todayKST();
     const nowM = nowMonthKST();
+    const lockedMonth = isMonthLocked(S.month);
     const sel = (S.calDay && S.calDay.slice(0, 7) === S.month) ? S.calDay : null;
     let maxDs = '', maxExp = 0;
     for (let d = 1; d <= dim; d++) {
       const ds = `${S.month}-${pad(d)}`;
-      const o = byDay.get(ds); const e = o ? o.exp : 0;
+      const o = allByDay.get(ds); const e = o ? o.exp : 0;
       if (e > maxExp) { maxExp = e; maxDs = ds; }
     }
-    let noSpendDays = null, lastCountDay = 0;
-    if (S.month === nowM) lastCountDay = Number(today.slice(8, 10));
-    else if (S.month < nowM) lastCountDay = dim;
-    if (lastCountDay > 0) {
-      noSpendDays = 0;
-      for (let d = 1; d <= lastCountDay; d++) {
-        const o = byDay.get(`${S.month}-${pad(d)}`);
-        if (!o || o.exp === 0) noSpendDays++;
-      }
-    }
+    const stats = noSpendStats(allByDay, S.month);
     const summary = `<div class="tx-summary" id="tx-summary">
       <span>지출 <b class="num">${won(expTotal)}</b> · 수입 <b class="num">${won(incTotal)}</b></span>
       <span>조건 <b class="num">${filtered.length}</b>건</span>
@@ -2834,39 +3026,61 @@
     for (let i = 0; i < firstDow; i++) cells.push('<span class="cal-cell empty" aria-hidden="true"></span>');
     for (let d = 1; d <= dim; d++) {
       const ds = `${S.month}-${pad(d)}`;
-      const o = byDay.get(ds) || { exp: 0, inc: 0 };
+      const o = allByDay.get(ds) || { exp: 0, inc: 0 };
+      const lv = heatLevelOf(o.exp);
       const dow = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
-      const cls = ['cal-cell'];
+      const cls = ['cal-cell', 'hm-' + lv];
       if (dow === 0) cls.push('sun');
       if (dow === 6) cls.push('sat');
       if (ds === today) cls.push('today');
       if (ds === sel) cls.push('selected');
-      cells.push(`<button type="button" class="${cls.join(' ')}" data-act="cal-select" data-day="${ds}" aria-pressed="${ds === sel}" aria-label="${d}일${o.exp ? ' 지출 ' + won(o.exp) : ''}${o.inc ? ' 수입 ' + won(o.inc) : ''}">
+      const heatLbl = lv === 0 ? '무지출' : (lv === 1 ? '1만원 이하' : lv === 2 ? '5만원 이하' : '5만원 초과');
+      cells.push(`<button type="button" class="${cls.join(' ')}" data-act="cal-select" data-day="${ds}" data-heat="${lv}" data-exp="${Math.round(o.exp)}" aria-pressed="${ds === sel}" aria-label="${d}일 ${heatLbl}${o.exp ? ' · 지출 ' + won(o.exp) : ''}${o.inc ? ' · 수입 ' + won(o.inc) : ''}">
         <span class="cal-d">${d}</span>
-        <span class="cal-amts">${o.exp ? `<span class="cal-exp">−${calCompact(o.exp)}</span>` : ''}${o.inc ? `<span class="cal-inc">+${calCompact(o.inc)}</span>` : ''}</span>
+        <span class="cal-amts">${o.exp ? `<span class="cal-exp">-${calCompact(o.exp)}</span>` : ''}${o.inc ? `<span class="cal-inc">+${calCompact(o.inc)}</span>` : ''}</span>
       </button>`);
     }
     const maxBadge = maxDs
-      ? `<span class="cal-stat"><span class="cal-stat-k">최대 지출일</span><b>${niceDate(maxDs)}</b> · ${won(maxExp)}</span>`
-      : `<span class="cal-stat"><span class="cal-stat-k">최대 지출일</span><b>없음</b></span>`;
-    const zeroBadge = noSpendDays == null ? ''
-      : `<span class="cal-stat"><span class="cal-stat-k">무지출</span><b>${noSpendDays}일</b>${S.month === nowM ? ` <small>(1~${lastCountDay}일)</small>` : ''}</span>`;
+      ? `<span class="cal-stat" id="cal-stat-maxspend"><span class="cal-stat-k">최대 지출일</span><b>${niceDate(maxDs)}</b> · ${won(maxExp)}</span>`
+      : `<span class="cal-stat" id="cal-stat-maxspend"><span class="cal-stat-k">최대 지출일</span><b>없음</b></span>`;
+    let noSpendBadge, streakBadge, longestBadge;
+    if (stats.scope === 'future') {
+      noSpendBadge = `<span class="cal-stat" id="cal-stat-nospend"><span class="cal-stat-k">무지출</span><b>—</b><small>아직 오지 않은 달</small></span>`;
+      streakBadge = `<span class="cal-stat" id="cal-stat-streak"><span class="cal-stat-k">현재 무지출 스트릭</span><b>—</b></span>`;
+      longestBadge = `<span class="cal-stat" id="cal-stat-maxstreak"><span class="cal-stat-k">최장</span><b>—</b></span>`;
+    } else if (stats.scope === 'today') {
+      noSpendBadge = `<span class="cal-stat" id="cal-stat-nospend"><span class="cal-stat-k">이번 달 무지출</span><b>${stats.count}일</b><small>1~${stats.lastDay}일 기준 · 오늘(${Number(today.slice(5, 7))}/${Number(today.slice(8, 10))})까지</small></span>`;
+      streakBadge = `<span class="cal-stat" id="cal-stat-streak"><span class="cal-stat-k">현재 무지출 스트릭</span><b>${stats.current}일</b><small>오늘까지 이어짐</small></span>`;
+      longestBadge = `<span class="cal-stat" id="cal-stat-maxstreak"><span class="cal-stat-k">최장</span><b>${stats.longest}일</b><small>이 달 최장 연속</small></span>`;
+    } else {
+      noSpendBadge = `<span class="cal-stat" id="cal-stat-nospend"><span class="cal-stat-k">${mo}월 무지출</span><b>${stats.count}일</b><small>1~${stats.lastDay}일 기준</small></span>`;
+      streakBadge = `<span class="cal-stat" id="cal-stat-streak"><span class="cal-stat-k">월말 기준 스트릭</span><b>${stats.current}일</b><small>말일까지 이어짐</small></span>`;
+      longestBadge = `<span class="cal-stat" id="cal-stat-maxstreak"><span class="cal-stat-k">최장</span><b>${stats.longest}일</b><small>이 달 최장 연속</small></span>`;
+    }
+    const legend = `<div class="hm-legend" id="hm-legend" aria-label="소비 히트맵 범례">
+      <span class="hm-lg"><i class="hm-sw hm-0"></i>무지출</span>
+      <span class="hm-lg"><i class="hm-sw hm-1"></i>~1만</span>
+      <span class="hm-lg"><i class="hm-sw hm-2"></i>~5만</span>
+      <span class="hm-lg"><i class="hm-sw hm-3"></i>5만+</span>
+      <span class="hm-unit">칸 색 = 그날 지출</span>
+    </div>`;
     let html = `${summary}
     <section class="card cal-card" id="calendar-card" aria-label="${esc(monthLabel(S.month))} 달력">
-      <div class="cal-stats" id="cal-stats">${maxBadge}${zeroBadge}</div>
+      <div class="cal-stats" id="cal-stats">${noSpendBadge}${streakBadge}${longestBadge}${maxBadge}</div>
       <div class="cal-head" aria-hidden="true">${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
       <div class="cal-grid" id="cal-grid">${cells.join('')}</div>
-      <p class="cal-hint">날짜를 누르면 그날 거래가 아래에 펼쳐져요 · 칸 합계는 취소·이체 제외</p>
+      ${legend}
+      <p class="cal-hint">날짜를 누르면 그날 거래가 아래에 펼쳐져요 · 칸 합계·색은 취소·이체 제외한 이 달 전체 거래 기준${filterActive ? ' (아래 목록만 필터 적용)' : ''}${lockedMonth ? ' · 🔒 마감 잠금된 달이라 거래는 읽기 전용으로 열려요' : ''}</p>
     </section>`;
     if (sel) {
       const dayRows = filtered.filter(t => dateKey(t.occurred_at) === sel)
         .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
-      const o = byDay.get(sel) || { exp: 0, inc: 0 };
+      const o = allByDay.get(sel) || { exp: 0, inc: 0 };
       const canceledN = dayRows.filter(t => isTxCanceled(t)).length;
       const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
       const sumTxt = [o.exp ? '지출 ' + won(o.exp) : '', o.inc ? '수입 ' + won(o.inc) : '', canceledN ? `취소 ${canceledN}건` : ''].filter(Boolean).join(' · ');
       html += `<div class="cal-day" id="cal-day-detail" data-day="${sel}">
-        <div class="tx-date-head"><span>${niceDate(sel)} · ${dayRows.length}건</span><span class="sum">${sumTxt}</span></div>
+        <div class="tx-date-head"><span>${niceDate(sel)} · ${dayRows.length}건${lockedMonth ? ' · 🔒 마감 잠금' : ''}</span><span class="sum">${sumTxt}</span></div>
         ${dayRows.length ? `<div class="tx-group">${dayRows.map(rowFn).join('')}</div>` : `<div class="card"><div class="empty" style="padding:22px">이 날은 거래가 없어요</div></div>`}
       </div>`;
     }
@@ -2951,6 +3165,7 @@
     const t = (S.review || []).find(x => x.id === id);
     const cat = S.cats.find(c => c.id === catId);
     if (!t || !cat) return;
+    if (isTxLocked(t)) { toast(lockMsg(monthOfTx(t), 'edit'), true); return; }
     if (t.type === 'transfer') { toast('이체 거래는 카테고리를 지정할 수 없어요', true); return; }
     const accSel = document.getElementById('rev-acc-' + id);
     const accId = t.account_id || (accSel ? accSel.value : '');
@@ -2986,6 +3201,7 @@
   async function quickCancelReview(id) {
     const t = (S.review || []).find(x => x.id === id);
     if (!t) return;
+    if (isTxLocked(t)) { toast(lockMsg(monthOfTx(t), 'edit'), true); return; }
     const card = document.querySelector(`.review-card[data-review-id="${id}"]`);
     if (card && card.classList.contains('removing')) return;
     if (card) card.classList.add('removing');
@@ -3131,6 +3347,8 @@
     const invalid = m.invalidCount || 0;
     const excluded = Math.max(0, items.length - targets.length) + invalid;
     if (!targets.length) { toast('정리할 거래를 선택해 주세요', true); return; }
+    const lockedIt = targets.find(it => isTxLocked(it.t));
+    if (lockedIt) { toast(lockMsg(monthOfTx(lockedIt.t), 'edit'), true); return; }
     m.busy = true;
     const btn = $('#rvq-apply');
     if (btn) { btn.disabled = true; btn.textContent = `처리 중 (0/${targets.length})...`; }
@@ -3305,10 +3523,11 @@
     const fActive = (f.type !== 'all' ? 1 : 0) + (f.account !== 'all' ? 1 : 0) + (f.cat !== 'all' ? 1 : 0) + (String(f.q || '').trim() ? 1 : 0) + (f.excluded ? 1 : 0) + ((f.cancel || 'all') !== 'all' ? 1 : 0) + ((f.sort || 'new') !== 'new' ? 1 : 0);
     return `
     <div class="page-head tx-head">
-      <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}</div></div>
+      <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}${isMonthLocked(S.month) ? ' · 🔒 마감 잠금된 달' : ''}</div></div>
       <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래</button></div>
     </div>
     ${helpBannerHTML('tx')}
+    ${monthLockBarHTML(S.month)}
     ${cancelFixBannerHTML()}
     ${similarBannerHTML(S.tx, 'tx')}
     ${dupBannerHTML(S.tx, 'tx')}
@@ -3455,7 +3674,7 @@
     return `<div class="review-card" data-review-id="${t.id}">
       <div class="review-top">
         ${S.rvBulkMode ? `<label class="bulk-check"><input type="checkbox" data-bulk-rv="${t.id}" ${S.rvBulkSel[t.id] ? 'checked' : ''} aria-label="${esc(t.merchant || '알림')} 선택"></label>` : ''}
-        <div class="review-title">${esc(t.merchant || '(가맹점 미확인)')} <span class="mini-badge">${TYPE_LABEL[t.type] || t.type}</span>${isTxCanceled(t) ? '<span class="mini-badge">취소</span>' : ''}${t.is_date_shared ? '<span class="mini-badge date">💙 데이트</span>' : ''}${amount <= 0 ? '<span class="mini-badge review">금액 확인</span>' : ''}${!t.account_id ? '<span class="mini-badge review">계좌 확인</span>' : ''}</div>
+        <div class="review-title">${esc(t.merchant || '(가맹점 미확인)')} <span class="mini-badge">${TYPE_LABEL[t.type] || t.type}</span>${isTxCanceled(t) ? '<span class="mini-badge">취소</span>' : ''}${isTxLocked(t) ? '<span class="mini-badge lock">🔒 마감 잠금</span>' : ''}${t.is_date_shared ? '<span class="mini-badge date">💙 데이트</span>' : ''}${amount <= 0 ? '<span class="mini-badge review">금액 확인</span>' : ''}${!t.account_id ? '<span class="mini-badge review">계좌 확인</span>' : ''}</div>
         <div class="review-date">${niceDate(dateKey(t.occurred_at))} ${timeKST(t.occurred_at)}</div>
       </div>
       ${t.raw_text ? `<pre class="review-raw">${esc(t.raw_text)}</pre>` : ''}
@@ -3766,6 +3985,7 @@
     const mixedKind = kinds.size > 1;
     const counts = m.counts || null;
     const txN = selSrc.reduce((n, c) => n + (counts ? (counts[String(c.id)] || 0) : 0), 0);
+    const lockedTxN = (m.txAll || []).filter(t => t && t.category_id && selSrc.some(c => String(c.id) === String(t.category_id)) && isTxLocked(t)).length;
     const ruleN = (S.rules || []).filter(r => selSrc.some(c => String(c.id) === String(r.category_id))).length;
     const tplN = (S.prefs.templates || []).filter(t => selSrc.some(c => String(c.id) === String(t.categoryId))).length;
     const budgetSum = selSrc.reduce((n, c) => n + num((S.prefs.categoryBudgets || {})[c.name]), 0);
@@ -3777,6 +3997,7 @@
     else if (m.loadErr) err = m.loadErr + ' — 잠시 후 다시 시도해 주세요';
     else if (!selSrc.length) err = '합칠 원본 카테고리를 1개 이상 선택해 주세요';
     else if (mixedKind) err = '같은 구분(지출/수입)의 카테고리끼리만 합칠 수 있어요';
+    else if (lockedTxN > 0) err = `마감 잠금된 달의 거래 ${lockedTxN}건이 원본 카테고리를 쓰고 있어요. 거래내역에서 잠금을 해제한 뒤 합치세요`;
     else if (m.targetMode === 'new') {
       if (!newName) err = '새 카테고리 이름을 입력해 주세요';
       else if (cats.some(c => catNameOf(c) === newName)) err = `'${newName}' 카테고리가 이미 있어요. 기존 카테고리를 남길 대상으로 고르거나 다른 이름을 써 주세요`;
@@ -3787,7 +4008,7 @@
     }
     const targetName = m.targetMode === 'new' ? newName : (target ? target.name : '');
     const targetBudget = target ? num((S.prefs.categoryBudgets || {})[target.name]) : 0;
-    return { selSrc, srcKind, mixedKind, txN, ruleN, tplN, budgetSum, budgetCnt, target, newName, err, targetName, targetBudget, ready: !err && !m.loading && !m.busy };
+    return { selSrc, srcKind, mixedKind, txN, lockedTxN, ruleN, tplN, budgetSum, budgetCnt, target, newName, err, targetName, targetBudget, ready: !err && !m.loading && !m.busy };
   }
   function catMergePreviewHTML(m) {
     if (m.loading) return '<div class="cm-preview"><span class="cm-loading">영향을 계산하는 중…</span></div>';
@@ -3900,6 +4121,16 @@
     if (!changed) { toast('바뀐 내용이 없어요'); closeModal(); return; }
     const clash = S.cats.find(c => String(c.id) !== String(id) && catNameOf(c) === name);
     if (clash) { toast(`'${name}' 카테고리가 이미 있어요. 합치려면 '카테고리 합치기'를 이용해 주세요`, true); return; }
+    // v26: 마감 잠금된 달의 거래가 이 카테고리를 쓰고 있으면 이전(수정)을 막는다
+    try {
+      const allForLock = await collectAllTx();
+      const lockedUse = allForLock.filter(t => t && t.category_id && String(t.category_id) === String(old.id) && isTxLocked(t));
+      if (lockedUse.length) {
+        const ms = Array.from(new Set(lockedUse.map(monthOfTx))).filter(Boolean).join(', ');
+        toast(`마감 잠금된 달(${ms})의 거래 ${lockedUse.length}건이 '${old.name}' 카테고리를 쓰고 있어 수정할 수 없어요. 거래내역에서 잠금을 해제한 뒤 다시 시도하세요.`, true);
+        return;
+      }
+    } catch (e) { if (e instanceof AuthError) throw e; }
     if (!confirm(`'${old.name}' 카테고리를 수정할까요?\n거래·규칙·예산·템플릿을 옮긴 뒤 기존 카테고리를 지워요.`)) return;
     m.busy = true; m.step = '처리 중…'; renderModal();
     try {
@@ -4058,7 +4289,7 @@
     if (!html) { S.modal = null; root.innerHTML = ''; unlockBodyScroll(); return; }
     root.innerHTML = html;
     lockBodyScroll();
-    if (m.type === 'tx') syncTxFields();
+    if (m.type === 'tx') { syncTxFields(); syncTxLockState(); }
     if (m.type === 'acc') syncAccFields();
     if (m.type === 'help') {
       // 좁은 화면에서 현재 탭 칩이 가로 스크롤 밖에 있으면 보이도록 가운데로 당긴다
@@ -4088,6 +4319,7 @@
     const isEdit = !!t.id;
     const type = t.type || m.type0 || 'expense';
     const occurredLocal = t.occurred_at ? toLocalInput(t.occurred_at) : nowLocalInputKST();
+    const lockedNow = isMonthLocked(monthOfLocalInput(occurredLocal));
     const live = S.accounts.filter(a => !a.archived);
     const defaultAcc = t.account_id || (live[0] || {}).id || '';
     const allCatOpts = `<option value="">미분류</option>` + ['expense', 'income'].map(k => `<optgroup label="${k === 'expense' ? '지출 카테고리' : '수입 카테고리'}">${S.cats.filter(c => c.kind === k).map(c => `<option value="${c.id}" ${t.category_id === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`).join('')}</optgroup>`).join('');
@@ -4097,9 +4329,10 @@
     const bizChecked = bizSt === 'biz' || bizSt === 'suggest';
     const bizHint = bizSt === 'suggest' ? '이 가맹점은 사업 경비로 기억돼 있어서 자동으로 표시했어요' : (bizSt === 'biz' ? '사업 경비로 표시된 거래예요' : '세금 신고용 경비 — 체크하면 다음부터 같은 가맹점에도 제안해요');
     return `<div class="modal-backdrop" data-act="modal-backdrop">
-      <div class="modal" role="dialog" aria-modal="true" aria-label="${isEdit ? '거래 수정' : '거래 추가'}">
-        <div class="modal-head"><h3 class="modal-title">${isEdit ? '거래 수정' : '거래 추가'}</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
-        <div class="modal-body">
+      <div class="modal tx-modal" role="dialog" aria-modal="true" aria-label="${isEdit ? '거래 수정' : '거래 추가'}">
+        <div class="modal-head"><h3 class="modal-title" id="tx-modal-title">${isEdit ? '거래 수정' : '거래 추가'} <span class="mini-badge lock" id="tx-lock-badge" ${lockedNow ? '' : 'hidden'}>🔒 마감 잠금</span></h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body tx-modal-body" id="tx-modal-body">
+          <div class="lock-note" id="tx-lock-note" role="alert" ${lockedNow ? '' : 'hidden'}>🔒 <span id="tx-lock-note-txt">${lockedNow ? esc(lockMsg(monthOfLocalInput(occurredLocal), isEdit ? 'edit' : 'add')) : ''}</span></div>
           ${!live.length ? `<p style="color:var(--red);font-size:13px;margin-bottom:12px">먼저 <b>자산·대출</b> 탭에서 계좌·카드를 추가해 주세요.</p>` : ''}
           <div class="field-row">
             <div class="field"><label>유형</label><select class="select" id="tx-type" data-change="tx-type">
@@ -4124,10 +4357,10 @@
           ${isEdit && type === 'expense' ? `<label class="check" style="margin-top:10px;flex-wrap:wrap"><input type="checkbox" id="tx-exclude" ${isTxExcluded(t.id) ? 'checked' : ''}> 카드 실적에서 제외 <span class="hint-inline">(이 기기 저장 · 결제 예정액은 포함)</span></label>` : ''}
           ${type !== 'transfer' ? `<div class="field v20-biz-field" id="tx-biz-row"><label class="check v20-biz-check"><input type="checkbox" id="tx-biz" ${bizChecked ? 'checked' : ''}> 🧾 사업 경비로 표시</label><div class="v20-biz-hint" id="tx-biz-hint">${esc(bizHint)}</div></div>` : ''}
           <div class="modal-foot">
-            ${isEdit ? `<button class="btn btn-danger" data-act="tx-delete" data-id="${t.id}">삭제</button>` : ''}
+            ${isEdit ? `<button class="btn btn-danger" data-act="tx-delete" data-id="${t.id}" id="tx-delete-btn" ${lockedNow ? 'disabled' : ''}>삭제</button>` : ''}
             <span class="spacer"></span>
             <button class="btn" data-act="modal-close">취소</button>
-            <button class="btn btn-primary" data-act="tx-save" data-id="${t.id || ''}">${isEdit ? '저장' : '추가'}</button>
+            <button class="btn btn-primary" data-act="tx-save" data-id="${t.id || ''}" id="tx-save-btn" ${lockedNow ? 'disabled' : ''}>${isEdit ? '저장' : '추가'}</button>
           </div>
         </div>
       </div>
@@ -4143,6 +4376,30 @@
     show('tx-biz-row', type !== 'transfer');
     const lbl = $('#tx-acc-label'); if (lbl) lbl.textContent = type === 'transfer' ? '보내는 계좌' : '계좌·카드';
     if (type === 'transfer') { const m = $('#tx-months'); if (m) m.value = '1'; }
+  }
+
+  /* v26: 거래 모달의 월 마감 잠금 상태 — 날짜가 잠긴 달이면 저장·삭제를 막고 이유를 보여준다. 잠긴 달의 기존 거래는 읽기 전용. */
+  function syncTxLockState() {
+    const m = S.modal;
+    if (!m || m.type !== 'tx') return;
+    const dateEl = $('#tx-date');
+    const isEdit = !!(m.tx && m.tx.id);
+    const editLocked = isEdit && isTxLocked(m.tx);
+    const dateMonth = monthOfLocalInput(dateEl ? dateEl.value : '');
+    const dateLocked = isMonthLocked(dateMonth);
+    const locked = editLocked || dateLocked;
+    const note = $('#tx-lock-note'), txt = $('#tx-lock-note-txt'), badge = $('#tx-lock-badge');
+    if (note) { note.hidden = !locked; if (txt) txt.textContent = locked ? lockMsg(editLocked ? monthOfTx(m.tx) : dateMonth, isEdit ? 'edit' : 'add') : ''; }
+    if (badge) badge.hidden = !locked;
+    const save = $('#tx-save-btn'); if (save) save.disabled = locked;
+    const del = $('#tx-delete-btn'); if (del) del.disabled = locked;
+    const body = $('#tx-modal-body'); if (body) body.classList.toggle('tx-locked', editLocked);
+    if (editLocked) {
+      $$('#tx-modal-body input, #tx-modal-body select').forEach(el => { el.disabled = true; });
+    } else if (dateEl) {
+      // 다른 달로 옮기면 다시 편집할 수 있게 잠금 상태만 되돌린다
+      $$('#tx-modal-body input, #tx-modal-body select').forEach(el => { el.disabled = false; });
+    }
   }
 
   function accModalHTML(m) {
@@ -4320,6 +4577,13 @@
     if (!accId) { toast('계좌·카드를 선택해 주세요', true); return; }
     const dateVal = $('#tx-date').value;
     const occurred = dateVal ? new Date(dateVal + ':00+09:00').toISOString() : new Date().toISOString();
+    // v26: 마감 잠금된 달의 거래는 저장·추가를 막고 이유를 알려준다
+    if (id) {
+      const orig = S.tx.find(x => x.id === id) || S.review.find(x => x.id === id);
+      if (orig && isTxLocked(orig)) { toast(lockMsg(monthOfTx(orig), 'edit'), true); return; }
+    }
+    const occMonth = monthOfLocalInput(dateVal) || dateKey(occurred).slice(0, 7);
+    if (isMonthLocked(occMonth)) { toast(lockMsg(occMonth, id ? 'edit' : 'add'), true); return; }
     const payload = {
       occurred_at: occurred, type, amount,
       merchant: $('#tx-merchant').value.trim() || null,
@@ -4377,6 +4641,7 @@
     if (!accId) { toast('계좌·카드를 선택해 주세요', true); return; }
     if (!amt || amt <= 0) { toast('금액을 확인해 주세요', true); return; }
     const t = S.review.find(x => x.id === id) || {};
+    if (isTxLocked(t)) { toast(lockMsg(monthOfTx(t), 'edit'), true); return; }
     const patch = { category_id: catId, account_id: accId, amount: amt, merchant: mer || null, needs_review: false };
     if (t.type === 'transfer') patch.category_id = t.category_id || null;
     const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: id, p_tx: patch });
@@ -4426,7 +4691,7 @@
       const parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
       const raw = parsed && parsed.prefs ? parsed.prefs : parsed;
       if (!raw || typeof raw !== 'object') throw new Error('bad');
-      const keys = ['budget', 'categoryBudgets', 'cardSettings', 'excludeIds', 'templates', 'tplDone'];
+      const keys = ['budget', 'categoryBudgets', 'cardSettings', 'excludeIds', 'templates', 'tplDone', 'lockedMonths'];
       if (!keys.some(k => Object.prototype.hasOwnProperty.call(raw, k))) throw new Error('bad');
       if (!confirm('현재 기기 설정을 백업 파일 내용으로 바꿀까요?')) return;
       const keepDismissed = S.prefs.installDismissed;
@@ -4442,6 +4707,7 @@
   async function registerTemplate(tplId, month) {
     const t = tplById(tplId);
     if (!t) return { ok: false, msg: '템플릿을 찾을 수 없어요' };
+    if (isMonthLocked(month)) return { ok: false, msg: lockMsg(month, 'add') };
     if (isTplDone(t.id, month)) return { ok: false, done: true, msg: '이미 이번 달에 등록됐어요' };
     const acc = S.accounts.filter(a => !a.archived).find(a => a.id === t.accountId);
     if (!acc) return { ok: false, msg: '연결된 계좌·카드가 없어요. 템플릿을 수정해 주세요' };
@@ -4507,7 +4773,7 @@
     try { LedgerV20.importObj(obj); } catch (e) { toast('불러오기에 실패했어요', true); return; }
     toast('v20 설정을 불러왔어요'); render();
   }
-  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'cat-quick-add', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all']);
+  const GUARDED_ACTS = new Set(['tx-save', 'acc-save', 'review-save', 'tx-delete', 'del-acc', 'review-del', 'inst-pay', 'import-run', 'del-cat', 'cat-quick-add', 'unarchive-acc', 'tpl-reg-one', 'tpl-reg-all', 'dday-register']);
   async function handleAct(act, el) {
     if (acting && GUARDED_ACTS.has(act)) return;
     switch (act) {
@@ -4521,6 +4787,41 @@
       case 'month-prev': S.month = addMonth(S.month, -1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'month-next': S.month = addMonth(S.month, 1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'month-now': S.month = nowMonthKST(); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
+      case 'month-lock-toggle': {
+        const lm = String(el.dataset.month || S.month);
+        if (!/^\d{4}-\d{2}$/.test(lm)) break;
+        const on = isMonthLocked(lm);
+        if (!on) {
+          if (!confirm(`${monthLabel(lm)}(${lm})을 마감 잠금할까요?\n잠긴 달의 거래는 잠금을 해제할 때까지 수정·삭제·추가·일괄 변경할 수 없어요.`)) break;
+          S.prefs.lockedMonths = Array.from(new Set((S.prefs.lockedMonths || []).concat([lm]))).sort();
+          savePrefs();
+          toast(`${monthLabel(lm)}을 마감 잠금했어요`);
+        } else {
+          if (!confirm(`${monthLabel(lm)}(${lm})의 마감 잠금을 해제할까요?\n이 달의 거래를 다시 수정·추가할 수 있어요.`)) break;
+          S.prefs.lockedMonths = (S.prefs.lockedMonths || []).filter(x => x !== lm);
+          savePrefs();
+          toast(`${monthLabel(lm)} 마감 잠금을 해제했어요`);
+        }
+        render();
+        break;
+      }
+      case 'dday-register': {
+        acting = true;
+        try {
+          const dm = el.dataset.month || nowMonthKST();
+          if (isMonthLocked(dm)) { toast(lockMsg(dm, 'add'), true); break; }
+          const r = await registerTemplate(el.dataset.id, dm);
+          if (!r.ok) { toast(r.msg || '등록에 실패했어요', !r.done); break; }
+          toast(`${monthLabel(dm)} 거래에 등록했어요`);
+          await loadAll(); render();
+        } finally { acting = false; }
+        break;
+      }
+      case 'dday-card-perf': {
+        S.tab = 'assets'; closeModal(); render();
+        { const c = $('#card-perf'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'start' }); }
+        break;
+      }
       case 'set-filter': S.filters[el.dataset.key] = el.dataset.val; render(); break;
       case 'tx-view': S.txView = el.dataset.val === 'merchant' ? 'merchant' : el.dataset.val === 'calendar' ? 'calendar' : 'list'; render(); break;
       case 'tx-filters-toggle': S.txFiltersOpen = !S.txFiltersOpen; render(); break;
@@ -4559,6 +4860,8 @@
         if (S.cancelFixBusy) break;
         const targets = S.tx.filter(t => !t.canceled && isTxCanceled(t));
         if (!targets.length) { toast('반영할 거래가 없어요'); render(); break; }
+        const lockedCf = targets.find(isTxLocked);
+        if (lockedCf) { toast(lockMsg(monthOfTx(lockedCf), 'edit'), true); break; }
         S.cancelFixBusy = true; render();
         let ok = 0, fail = 0;
         try {
@@ -4732,6 +5035,8 @@
         const addRule = !!($('#similar-add-rule') && $('#similar-add-rule').checked);
         const targets = g.items.filter(t => String(t.merchant || '').trim() !== repName || (cat && (t.category_id || '') !== cat.id));
         if (!targets.length) { closeModal(); break; }
+        const lockedTarget = targets.find(isTxLocked);
+        if (lockedTarget) { toast(lockMsg(monthOfTx(lockedTarget), 'edit'), true); break; }
         const origNames = Array.from(new Set([repName].concat(g.variants.map(v => v.name || '').map(x => String(x).trim()).filter(Boolean))));
         S.similarBusy = true;
         let ok = 0, fail = 0;
@@ -4787,6 +5092,12 @@
         if (!m || m.type !== 'dup' || m.busy) break;
         const total = dupDelCount(m);
         if (!total) { toast('삭제할 중복 거래를 선택해 주세요', true); break; }
+        const lockedDup = [];
+        for (const g of m.groups) for (const t of g.items) {
+          const tid = String(t.id);
+          if (tid !== String(m.keep[g.key] || '') && m.del[g.key] && m.del[g.key][tid] && isTxLocked(t)) lockedDup.push(t);
+        }
+        if (lockedDup.length) { toast(lockMsg(monthOfTx(lockedDup[0]), 'edit'), true); break; }
         if (!confirm(`선택한 중복 ${total}건을 삭제할까요?\n남길 거래는 그대로 유지돼요.`)) break;
         m.busy = true; renderModal();
         let ok = 0, fail = 0;
@@ -4822,6 +5133,8 @@
       case 'cat-merge-apply': await applyCategoryMerge(); break;
       case 'tx-save': acting = true; try { await saveTx(el.dataset.id || null); } finally { acting = false; } break;
       case 'tx-delete': {
+        const delTx = S.tx.find(x => x.id === el.dataset.id) || S.review.find(x => x.id === el.dataset.id);
+        if (delTx && isTxLocked(delTx)) { toast(lockMsg(monthOfTx(delTx), 'edit'), true); break; }
         if (!confirm('이 거래를 삭제할까요?')) break;
         acting = true;
         try {
@@ -4873,6 +5186,8 @@
       }
       case 'review-save': acting = true; try { await saveReview(el.dataset.id); } finally { acting = false; } break;
       case 'review-del': {
+        const rvTx = S.review.find(x => x.id === el.dataset.id);
+        if (rvTx && isTxLocked(rvTx)) { toast(lockMsg(monthOfTx(rvTx), 'edit'), true); break; }
         if (!confirm('이 알림 내역을 삭제할까요?')) break;
         acting = true;
         try {
@@ -5532,6 +5847,7 @@
       }
       return;
     }
+    if (ev.target && ev.target.id === 'tx-date') { syncTxLockState(); return; }
     const el = ev.target.closest('[data-change]');
     if (!el) return;
     const k = el.dataset.change;
@@ -5582,6 +5898,7 @@
   });
 
   document.addEventListener('input', ev => {
+    if (ev.target && ev.target.id === 'tx-date') { syncTxLockState(); }
     if (ev.target && ev.target.id === 'tx-merchant') {
       const slot = $('#tx-suggest-slot');
       if (slot) slot.innerHTML = suggestChipHTML(ev.target.value, { for: 'tx-modal' });
@@ -6116,6 +6433,14 @@
     const st = S.importState;
     const valid = (st.parsed || []).filter(p => !p.skip);
     if (!valid.length || !st.accountId) return;
+    // v26: 마감 잠금된 달에 들어갈 행이 있으면 가져오기 전에 막고 이유를 보여준다
+    const lockedRows = valid.filter(p => p.occurred_at && isMonthLocked(monthOfLocalInput(dateKey(p.occurred_at))));
+    if (lockedRows.length) {
+      const ms = Array.from(new Set(lockedRows.map(p => dateKey(p.occurred_at).slice(0, 7)))).join(', ');
+      st.error = `마감 잠금된 달(${ms})에 들어갈 거래 ${lockedRows.length}건이 있어 가져오기를 막았어요. 거래내역에서 잠금을 해제한 뒤 다시 시도하세요.`;
+      renderModal(); toast(st.error, true); return;
+    }
+    st.error = '';
     st.step = 'running'; renderModal();
     const rows = valid.map(p => ({
       occurred_at: p.occurred_at, type: p.type, amount: p.amount, merchant: p.merchant,
@@ -6169,6 +6494,7 @@
       return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal wide">
         <div class="modal-head"><h3 class="modal-title">명세서 가져오기 <span style="font-size:13px;color:var(--muted);font-weight:600">${esc(st.fileName || '')}</span></h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
         <div class="modal-body">
+          ${st.error ? `<div class="auth-err" style="text-align:left;margin:0 0 8px">${esc(st.error)}</div>` : ''}
           ${st.sheets && st.sheets.length > 1 ? `<div class="field"><label>시트</label><select class="select" data-change="import-sheet" style="max-width:280px">${st.sheets.map(s => `<option value="${esc(s)}" ${s === st.sheetName ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>` : ''}
           <div class="field-row" style="margin-bottom:12px">
             <div class="field" style="margin-bottom:0"><label>이 명세서의 카드·계좌</label><select class="select" data-change="import-account">${accOpts || '<option value="">계좌 없음</option>'}</select></div>
