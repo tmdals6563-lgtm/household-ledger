@@ -21,6 +21,7 @@ PIN 잠금, MacroDroid 결제 알림 자동입력, 카드사 명세서(엑셀/CS
 | `vendor/xlsx.full.min.js` | SheetJS (브라우저에서 엑셀/CSV 파싱) |
 | `supabase/user_prefs_sync.sql` | (선택) 설정 클라우드 동기화용 SQL — Supabase SQL Editor에 한 번 실행 (재실행 안전, 기존 테이블/RPC 미변경). 미실행 시 앱은 "로컬 전용" 으로 정상 동작 |
 | `supabase/fix_import_canceled.sql` | (선택) 명세서 가져오기 취소건이 DB에 `canceled=false`로 저장된 문제를 고치는 2단계 SQL 가이드 — ①함수·컬럼 읽기 전용 확인 ②취소일 메모 거래 일괄 보정 UPDATE ③`ledger_import_bulk` 본문 패치 조각(직접 실행하지 말고 단계별로 SQL Editor에서 실행) |
+| `supabase/review_ignore_sync.sql` | (선택) 확인함 '제외' 차단 패턴 서버 동기화 + MacroDroid 웹훅 원천 차단 3단계 SQL — ①읽기 전용 확인 ②`ledger_ignore_rules` 테이블·`ledger_ignore_rules_get`/`ledger_ignore_rule_add`/`ledger_ignore_rule_delete`/`ledger_ignore_match` RPC ③웹훅 함수 패치 조각. 미적용 시 앱은 '로컬만 적용'으로 정상 동작 |
 
 ## 기기에만 저장되는 설정 (localStorage) · 선택 클라우드 동기화
 
@@ -65,3 +66,10 @@ DB 스키마를 바꾸지 않고 아래 값은 브라우저 `localStorage`(`ledg
 - **⑩ 화면**: 1280px PC에서 본문 폭 1240px, 거래내역 카테고리 칩 가로 스크롤 + 우측 페이드/`›` 힌트. 기본 텍스트 대비 상향(--sub #566270, --muted #667380, --blue #1b64da, --red #c8323f, --green #0b7a63).
 
 검증: `work_ledger/test/local_v20_mock.js`(로컬 목, 113/113), `work_ledger/test/verify_v20_live.js`(실서버 읽기 전용, 쓰기 RPC 0).
+
+## v21 추가 기능 — 확인함 알림 묶기·제외·복구함 (2026-12-25)
+
+- **묶어보기**: 확인함 상단 `개별 보기 / 묶어보기` 세그먼트. `normalizeMerchantBrand` + 잡음 토큰(`[Web발신]`·날짜·금액·승인·취소 등) 제거 키로 비슷한 알림 2건 이상을 자동 묶고, 그룹 카드에서 대표 이름·N건·총액·접기/펼치기(항목 체크)·원클릭 카테고리 칩(추천 1순위 + 최근 지출)으로 유효 거래를 한 번에 `ledger_tx_update` 분류(+ 규칙 자동 학습 시 원본 가맹점명별 `ledger_rule_save`, 계좌·금액 비면 건너뜀 건수 토스트).
+- **제외 + 차단 패턴 자동 학습**: 개별 카드·펼친 항목·그룹 카드의 `제외` → 패턴 편집 시트(기본값은 광고 키워드/가맹점명) → DB는 지우지 않고 `localStorage` `ledger.reviewIgnore.v1`에 차단 패턴과 임시 보관 스냅샷 저장. 같은 패턴의 다른 알림은 같은 토스트 안내와 함께 같이 숨김.
+- **복구함**: 확인함 상단 `복구함 (N)` → `수집 제외 규칙 (N개)` 보기·삭제(삭제 시 그 패턴으로 숨긴 알림 복귀), 임시 보관함(가맹점·금액·날짜·제외 사유·제외 시각), `복구`(패턴 자동 제외였으면 `allowIds` 단일 예외로 다시 숨겨지지 않음), `영구 삭제`/`전체 비우기`(`ledger_tx_delete` 호출), 30일 지난 기록 자동 정리.
+- **서버 차단 규칙 연동(선택)**: `supabase/review_ignore_sync.sql`을 적용하면 `ledger_ignore_rules_get / ledger_ignore_rule_add / ledger_ignore_rule_delete`로 패턴을 동기화하고 3단계 패치로 MacroDroid 웹훅 단계에서 원천 차단한다. 확인함·복구함에 `☁️ 서버 자동 차단 연동됨` / `📱 로컬만 적용 (SQL 미적용)` 배지 표시, 미적용이면 조용히 로컬 전용 폴백.

@@ -864,3 +864,64 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
   .bottomnav button{font-size:9.5px}
   .bottomnav{padding-left:0;padding-right:0}
 }
+
+/* ── 확인함: 알림 묶어보기 · 제외 시트 · 복구함 · 서버 차단 규칙 (v21) ── */
+.rv-topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 8px}
+.rv-seg{display:inline-flex;background:var(--gray);border-radius:12px;padding:3px;gap:2px;flex:none}
+.rv-seg-btn{border:0;background:transparent;border-radius:9px;padding:7px 15px;font-size:13px;font-weight:700;color:var(--sub);font-family:inherit;cursor:pointer;white-space:nowrap;line-height:1.2}
+.rv-seg-btn.on{background:#fff;color:var(--blue);box-shadow:0 1px 4px rgba(0,0,0,.1)}
+.rv-top-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rv-top-actions .btn{height:36px;padding:0 11px;font-size:12.5px;border-radius:11px;white-space:nowrap}
+.rv-sync-row{margin:0 0 10px}
+.rv-sync-badge{font-size:11.5px}
+.rv-sync-slot{display:inline-flex}
+.rv-group{padding:15px 16px}
+.rv-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:0;background:transparent;padding:0;text-align:left;font-family:inherit;color:inherit;cursor:pointer}
+.rv-group-title{display:inline-flex;align-items:center;gap:6px;min-width:0;font-weight:800;font-size:15px}
+.rv-group-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-group-side{display:inline-flex;align-items:center;gap:8px;flex:none}
+.rv-group-sum{font-weight:800;font-size:15px;white-space:nowrap;letter-spacing:-.02em}
+.rv-group-caret{font-size:11.5px;color:var(--muted);font-weight:700;white-space:nowrap}
+.rv-group-items{margin:11px 0 0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fafbfc}
+.rv-gitem{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line);min-width:0}
+.rv-gitem:last-child{border-bottom:0}
+.rv-gcheck{display:inline-flex;align-items:center;flex:none}
+.rv-gcheck input{width:18px;height:18px;accent-color:var(--blue);margin:0}
+.rv-gmain{flex:1 1 auto;min-width:0}
+.rv-gname{display:flex;align-items:center;gap:4px;min-width:0}
+.rv-gname-txt{font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rv-gmeta{font-size:11.5px;color:var(--muted);white-space:nowrap;margin-top:1px}
+.rv-gamt{font-size:13px;font-weight:700;white-space:nowrap;flex:none}
+.rv-g-excl{flex:none;height:32px!important;padding:0 9px!important;font-size:12px!important;border-radius:10px!important;border:1px solid var(--line)!important}
+.rv-group .rv-group-chips{margin:12px 0 0}
+.rv-group-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}
+.rv-group-meta{font-size:12px;color:var(--muted);min-width:0}
+.rv-group-excl{height:34px!important;padding:0 11px!important;font-size:12.5px!important;border-radius:11px!important;border:1px solid var(--line)!important;flex:none}
+.rv-singles-head{font-size:12.5px;font-weight:800;color:var(--sub);margin:14px 2px 8px}
+.rv-excl-target{font-size:13px;font-weight:700;color:var(--sub);background:var(--gray);border-radius:12px;padding:9px 12px;margin-bottom:12px;word-break:break-all;line-height:1.45}
+.rv-excl-learn{display:flex;font-size:13.5px;margin:2px 0 0;line-height:1.4;flex-wrap:wrap}
+.btn-primary-soft{background:var(--blue-weak);color:var(--blue)}
+.rv-trash-sec{margin-bottom:16px}
+.rv-trash-sec:last-child{margin-bottom:0}
+.rv-trash-sec-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:6px}
+.rv-trash-sec-head b{font-size:14.5px}
+.rv-trash-sync{margin-left:auto;display:inline-flex}
+.rv-trash-clear{margin-left:auto;height:32px!important;padding:0 10px!important;font-size:12px!important;border-radius:10px!important}
+.rv-pat-list{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
+.rv-pat-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:12px;padding:6px 8px 6px 10px;min-width:0}
+.rv-pat{font-size:13px;font-weight:700;font-family:inherit;word-break:break-all;min-width:0;background:transparent;color:var(--text)}
+.rv-pat-del{flex:none;height:30px!important;padding:0 10px!important;font-size:12px!important;border-radius:9px!important}
+.rv-trash-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.rv-trash-row{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:#fff}
+.rv-trash-name{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.rv-trash-name b{font-size:13.5px;word-break:break-all;min-width:0}
+.rv-trash-amt{font-size:13px;font-weight:800;white-space:nowrap;flex:none}
+.rv-trash-meta{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45;word-break:break-all}
+.rv-trash-actions{display:flex;gap:6px;margin-top:8px;justify-content:flex-end}
+.rv-trash-actions .btn{height:34px;padding:0 12px;font-size:12.5px;border-radius:10px}
+@media (max-width:420px){
+  .rv-top-actions{flex:1 1 100%}
+  .rv-top-actions .btn{flex:1 1 auto}
+  .rv-gitem{gap:6px;padding:9px 8px}
+  .rv-g-excl{padding:0 8px!important}
+}

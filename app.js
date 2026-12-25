@@ -348,6 +348,8 @@
     tplFromList: false, installForce: false,
     txView: 'list', mExpand: {}, cancelFixBusy: false, calDay: null,
     reviewAutoRule: loadReviewAutoRule(), rvQuickBusy: false,
+    rvView: loadRvView(), rvGroupOpen: {}, rvGroupSel: {}, rvBusy: false,
+    rvIgnore: loadReviewIgnore(), rvIgnoreSync: { available: null, state: 'idle', lastAt: '', busy: false },
     bulkMode: false, bulkSel: {}, rvBulkMode: false, rvBulkSel: {}, bulkBusy: false,
     similarHidden: loadSimilarHidden(), similarBusy: false,
     filters: { type: 'all', account: 'all', cat: 'all', q: '', sort: 'new', excluded: false, cancel: 'all' },
@@ -404,6 +406,7 @@
           S.token = saved;
           await loadAll();
           try { await pullPrefs(); } catch (e3) { }
+          try { await pullIgnoreRules(); } catch (e4) { }
           S.ready = true; render();
           return;
         } catch (e2) {
@@ -432,6 +435,7 @@
     S.rules = rules.rules || [];
     S.installments = inst.installments || [];
     S.review = rev.transactions || [];
+    syncIgnoredReview(); // 차단 패턴과 일치하는 알림은 로컬 복구함에 보관하고 확인함에서 숨긴다
     S.trend = null;
     if (window.LedgerV20) LedgerV20.snapshotLoans(S.accounts, nowMonthKST());
     await Promise.all([loadMonth(), loadTrend()]);
@@ -439,7 +443,7 @@
   async function loadMonth() {
     const { from, to } = monthRange(S.month);
     const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
-    S.tx = r.transactions || [];
+    S.tx = (r.transactions || []).filter(t => !isIgnoredTx(t));
   }
   async function loadTrend() {
     const end = S.month;
@@ -448,7 +452,7 @@
     const months = []; for (let i = 0; i < 6; i++) months.push(addMonth(start, i));
     try {
       const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
-      const list = r.transactions || [];
+      const list = (r.transactions || []).filter(t => !isIgnoredTx(t));
       const by = {}; months.forEach(m => { by[m] = { exp: 0, inc: 0 }; });
       for (const t of list) {
         if (!t || isTxCanceled(t) || t.type === 'transfer') continue;
@@ -493,7 +497,8 @@
   }
 
   function shellHTML() {
-    const badge = S.review.length ? `<span class="badge">${S.review.length > 99 ? '99+' : S.review.length}</span>` : '';
+    const rvN = rvVisible().length;
+    const badge = rvN ? `<span class="badge">${rvN > 99 ? '99+' : rvN}</span>` : '';
     return `<div class="shell">
       <aside class="sidebar">
         <div class="brand"><span class="logo">💰</span><span>가계부</span></div>
@@ -518,7 +523,7 @@
         <main class="view" id="view"></main>
       </div>
       <nav class="bottomnav">
-        ${NAV.map(n => `<button class="${S.tab === n.id ? 'active' : ''}" data-act="tab" data-tab="${n.id}"><span class="ico">${n.icon}</span><span>${n.short}</span>${n.id === 'review' && S.review.length ? `<span class="badge">${S.review.length > 99 ? '99+' : S.review.length}</span>` : ''}</button>`).join('')}
+        ${NAV.map(n => `<button class="${S.tab === n.id ? 'active' : ''}" data-act="tab" data-tab="${n.id}"><span class="ico">${n.icon}</span><span>${n.short}</span>${n.id === 'review' && rvN ? `<span class="badge">${rvN > 99 ? '99+' : rvN}</span>` : ''}</button>`).join('')}
       </nav>
     </div>`;
   }
@@ -563,6 +568,7 @@
           S.token = r.token;
           try { await loadAll(); } catch (e) { err.textContent = e.message; return; }
           try { await pullPrefs(); } catch (e3) { }
+          try { await pullIgnoreRules(); } catch (e4) { }
           render();
         } catch (e) { err.textContent = e.message; }
       });
@@ -593,6 +599,7 @@
             localStorage.removeItem('ledger.token.v1'); S.token = null; S.loginErr = e2.message; S.loginBusy = false; render(); return;
           }
           try { await pullPrefs(); } catch (e3) { }
+          try { await pullIgnoreRules(); } catch (e4) { }
           S.loginBusy = false; render(); return;
         }
         S.loginErr = r.error === 'locked' ? lockedMsg(r.locked_until)
@@ -629,6 +636,597 @@
   }
   function saveReviewAutoRule() {
     try { localStorage.setItem('ledger.reviewAutoRule.v1', S.reviewAutoRule ? '1' : '0'); } catch (e) { }
+  }
+
+  /* ═══════════════ 확인함 알림 묶기 · 제외 · 복구함 · 서버 차단 규칙 ═══════════════
+     - 로컬 저장: `ledger.reviewIgnore.v1` (기존 ledger.prefs.v1 · user_prefs_sync 구조는 건드리지 않는다)
+     - 서버 SQL(supabase/review_ignore_sync.sql)이 적용돼 있으면 차단 패턴을 ledger_ignore_rule_* RPC 로 동기화하고,
+       미적용(404/PGRST202)이면 콘솔 오류 없이 조용히 '로컬만 적용'으로 동작한다. */
+  function rvIgnoreKey() { return 'ledger.reviewIgnore.v1'; }
+  function rvIdNew(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function loadReviewIgnore() {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(rvIgnoreKey()) || 'null'); } catch (e) { raw = null; }
+    const st = { v: 1, patterns: [], items: [], allowIds: [], lastPrunedAt: '', lastPrunedCount: 0 };
+    if (raw && typeof raw === 'object') {
+      if (Array.isArray(raw.patterns)) {
+        for (const p of raw.patterns) {
+          const text = String((p && p.text) || '').trim().slice(0, 60);
+          if (!text) continue;
+          if (st.patterns.some(x => x.text.toLowerCase() === text.toLowerCase())) continue;
+          st.patterns.push({ id: String((p && p.id) || rvIdNew('pat_')), text, at: String((p && p.at) || ''), serverId: (p && p.serverId) ? String(p.serverId) : null });
+        }
+      }
+      if (Array.isArray(raw.items)) {
+        for (const it of raw.items) {
+          if (!it || it.id == null) continue;
+          const snap = (it.snapshot && typeof it.snapshot === 'object') ? it.snapshot : {};
+          st.items.push({
+            id: String(it.id),
+            snapshot: {
+              id: snap.id != null ? snap.id : it.id, merchant: String(snap.merchant || ''), amount: num(snap.amount),
+              occurred_at: String(snap.occurred_at || ''), type: String(snap.type || 'expense'),
+              memo: String(snap.memo || ''), raw_text: String(snap.raw_text || ''),
+              account_id: snap.account_id || '', category_id: snap.category_id || null,
+            },
+            reason: it.reason === 'pattern' ? 'pattern' : 'manual',
+            pattern: String(it.pattern || ''),
+            at: String(it.at || ''),
+          });
+        }
+      }
+      if (Array.isArray(raw.allowIds)) st.allowIds = Array.from(new Set(raw.allowIds.map(String).filter(Boolean)));
+      st.lastPrunedAt = String(raw.lastPrunedAt || '');
+      st.lastPrunedCount = num(raw.lastPrunedCount);
+    }
+    // 30일 지난 임시 보관 기록은 자동 정리
+    const cutoff = Date.now() - 30 * 86400000;
+    const kept = st.items.filter(it => { const ts = Date.parse(it.at || ''); return !isFinite(ts) || ts >= cutoff; });
+    const pruned = st.items.length - kept.length;
+    if (pruned > 0) {
+      st.items = kept; st.lastPrunedAt = new Date().toISOString(); st.lastPrunedCount = pruned;
+      try { localStorage.setItem(rvIgnoreKey(), JSON.stringify(st)); } catch (e) { }
+    }
+    return st;
+  }
+  function saveReviewIgnore() {
+    try { localStorage.setItem(rvIgnoreKey(), JSON.stringify(S.rvIgnore)); } catch (e) { }
+  }
+  function loadRvView() {
+    try { return localStorage.getItem('ledger.rvView.v1') === 'group' ? 'group' : 'each'; } catch (e) { return 'each'; }
+  }
+  function saveRvView() {
+    try { localStorage.setItem('ledger.rvView.v1', S.rvView === 'group' ? 'group' : 'each'); } catch (e) { }
+  }
+  function reviewSnapshot(t) {
+    return {
+      id: t.id, merchant: String(t.merchant || ''), amount: num(t.amount), occurred_at: String(t.occurred_at || ''),
+      type: String(t.type || 'expense'), memo: String(t.memo || ''), raw_text: String(t.raw_text || ''),
+      account_id: t.account_id || '', category_id: t.category_id || null,
+    };
+  }
+  function isTrashRecord(id) { return (S.rvIgnore.items || []).some(x => String(x.id) === String(id)); }
+  function patternMatchOf(t) {
+    if (!t) return null;
+    const hay = [t.merchant, t.raw_text, t.memo].filter(Boolean).join(' ').toLowerCase();
+    if (!hay) return null;
+    for (const p of (S.rvIgnore.patterns || [])) {
+      const needle = String(p.text || '').trim().toLowerCase();
+      if (needle && hay.includes(needle)) return p;
+    }
+    return null;
+  }
+  // 확인함 표시 여부: 임시 보관(복구함) id 이거나 차단 패턴과 일치하면 숨김. 복구(단일 예외)한 id 는 allowIds 로 다시 보이게.
+  function isReviewIgnored(t) {
+    if (!t) return false;
+    const id = String(t.id);
+    if ((S.rvIgnore.allowIds || []).map(String).includes(id)) return false;
+    if (isTrashRecord(id)) return true;
+    return !!patternMatchOf(t);
+  }
+  function rvVisible() { return (S.review || []).filter(t => !isReviewIgnored(t)); }
+  // ledger_tx_list 에 확인함 거래가 함께 내려오는 경우 대비 — 제외한 알림 id 는 일반 거래 집계에서도 뺀다
+  function isIgnoredTx(t) { return !!t && t.id != null && isTrashRecord(t.id); }
+  function makeTrashRecord(t, reason, pattern) {
+    return { id: String(t.id), snapshot: reviewSnapshot(t), reason: reason === 'pattern' ? 'pattern' : 'manual', pattern: String(pattern || ''), at: new Date().toISOString() };
+  }
+  // 서버 확인함 목록(S.review)을 받은 뒤: 차단 패턴과 일치하는데 아직 복구함에 없는 알림은 자동으로 복구함에 보관(숨김 유지)
+  function syncIgnoredReview() {
+    const st = S.rvIgnore; if (!st) return 0;
+    const have = new Set((st.items || []).map(x => String(x.id)));
+    const allow = new Set((st.allowIds || []).map(String));
+    let added = 0;
+    for (const t of (S.review || [])) {
+      const id = String(t.id);
+      if (have.has(id) || allow.has(id)) continue;
+      const pat = patternMatchOf(t);
+      if (!pat) continue;
+      st.items.push(makeTrashRecord(t, 'pattern', pat.text));
+      have.add(id); added++;
+    }
+    if (added) saveReviewIgnore();
+    return added;
+  }
+  function addIgnorePatternLocal(text) {
+    const clean = String(text || '').trim().slice(0, 60);
+    if (!clean) return null;
+    const st = S.rvIgnore;
+    const low = clean.toLowerCase();
+    let p = st.patterns.find(x => String(x.text || '').toLowerCase() === low);
+    if (p) return p;
+    p = { id: rvIdNew('pat_'), text: clean, at: new Date().toISOString(), serverId: null };
+    st.patterns.push(p);
+    return p;
+  }
+
+  /* ── 서버 차단 규칙 동기화 (ledger_ignore_rules_get / add / delete · SQL 미적용 시 조용히 로컬 폴백) ── */
+  function ignoreSyncBadgeHTML() {
+    const av = S.rvIgnoreSync && S.rvIgnoreSync.available;
+    if (av === true) return '<span class="sync-badge cloud rv-sync-badge">☁️ 서버 자동 차단 연동됨</span>';
+    if (av === false) return '<span class="sync-badge local rv-sync-badge">📱 로컬만 적용 (SQL 미적용)</span>';
+    return '<span class="sync-badge local rv-sync-badge">📱 로컬만 적용 (확인 전)</span>';
+  }
+  function ignoreSyncSlotHTML() { return `<span class="rv-sync-slot">${ignoreSyncBadgeHTML()}</span>`; }
+  function refreshIgnoreSyncSlots() {
+    $$('.rv-sync-slot').forEach(el => { el.innerHTML = ignoreSyncBadgeHTML(); });
+  }
+  function setIgnoreSyncLocal() { S.rvIgnoreSync.available = false; S.rvIgnoreSync.state = 'local'; }
+  function mergeServerIgnoreRules(rules) {
+    const st = S.rvIgnore; let changed = false;
+    for (const r of (rules || [])) {
+      const text = String((r && r.pattern) || '').trim().slice(0, 60);
+      if (!text) continue;
+      const sid = (r && r.id != null) ? String(r.id) : '';
+      const low = text.toLowerCase();
+      const found = st.patterns.find(p => String(p.text || '').trim().toLowerCase() === low);
+      if (found) {
+        if (sid && found.serverId !== sid) { found.serverId = sid; changed = true; }
+      } else {
+        st.patterns.push({ id: sid ? 'pat_srv_' + sid : rvIdNew('pat_'), text, at: String((r && r.created_at) || new Date().toISOString()), serverId: sid || null });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  async function addIgnoreRuleRemote(p) {
+    if (!S.token || !p || !String(p.text || '').trim()) return false;
+    if (S.rvIgnoreSync.available === false) return false;
+    try {
+      const r = await rpc('ledger_ignore_rule_add', { p_token: S.token, p_pattern: p.text });
+      if (r && r.ok) {
+        S.rvIgnoreSync.available = true; S.rvIgnoreSync.state = 'cloud'; S.rvIgnoreSync.lastAt = new Date().toISOString();
+        const rid = (r.rule && r.rule.id != null) ? String(r.rule.id) : '';
+        if (rid && p.serverId !== rid) { p.serverId = rid; saveReviewIgnore(); }
+        refreshIgnoreSyncSlots();
+        return true;
+      }
+      if (r && r.ok === false && r.error === 'auth') { setIgnoreSyncLocal(); refreshIgnoreSyncSlots(); }
+    } catch (e) {
+      if (isMissingRpcError(e)) { setIgnoreSyncLocal(); refreshIgnoreSyncSlots(); }
+    }
+    return false;
+  }
+  async function deleteIgnoreRuleRemote(p) {
+    if (!S.token || !p || !p.serverId) return false;
+    if (S.rvIgnoreSync.available === false) return false;
+    try {
+      const r = await rpc('ledger_ignore_rule_delete', { p_token: S.token, p_id: p.serverId });
+      if (r && r.ok) return true;
+    } catch (e) {
+      if (isMissingRpcError(e)) { setIgnoreSyncLocal(); refreshIgnoreSyncSlots(); }
+    }
+    return false;
+  }
+  // 로그인 직후·확인함을 열 때: 서버 규칙을 받아 로컬 패턴과 병합(중복 제거) → 아직 서버에 없는 로컬 패턴은 올려 둔다
+  async function pullIgnoreRules() {
+    if (!S.token) return false;
+    try {
+      const r = await rpc('ledger_ignore_rules_get', { p_token: S.token });
+      if (!r || r.ok === false) {
+        setIgnoreSyncLocal(); refreshIgnoreSyncSlots();
+        return false;
+      }
+      S.rvIgnoreSync.available = true; S.rvIgnoreSync.state = 'cloud'; S.rvIgnoreSync.lastAt = new Date().toISOString();
+      const changed = mergeServerIgnoreRules(Array.isArray(r.rules) ? r.rules : []);
+      if (changed) saveReviewIgnore();
+      const addedTrash = syncIgnoredReview();
+      refreshIgnoreSyncSlots();
+      for (const p of (S.rvIgnore.patterns || []).filter(x => !x.serverId).slice(0, 20)) {
+        await addIgnoreRuleRemote(p);
+      }
+      if ((changed || addedTrash) && S.ready && S.token && S.tab === 'review') {
+        if (S.modal) renderModal(); else render();
+      }
+      return true;
+    } catch (e) {
+      if (isMissingRpcError(e)) setIgnoreSyncLocal();
+      refreshIgnoreSyncSlots();
+      return false;
+    }
+  }
+
+  /* ── 비슷한 알림 자동 묶기 ── */
+  function stripReviewNoise(s) {
+    return String(s || '')
+      .replace(/\[\s*web\s*발신\s*\]|\[\s*국제발신\s*\]|\[\s*ad\s*\]/gi, ' ')
+      .replace(/주식회사|\(주\)|㈜|유한회사/g, ' ')
+      .replace(/승인취소|승인완료|승인|취소|일시불|할부|결제완료|결제|알림/g, ' ')
+      .replace(/\d{2,4}\s*[년.\/-]\s*\d{1,2}\s*[월.\/-]\s*\d{1,2}\s*일?/g, ' ')
+      .replace(/\d{1,2}\s*[월.\/-]\s*\d{1,2}\s*일?/g, ' ')
+      .replace(/\d{1,2}\s*:\s*\d{2}(\s*:\s*\d{2})?/g, ' ')
+      .replace(/\d[\d,]*(?:\.\d+)?\s*원?/g, ' ')
+      .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+  function reviewFirstToken(name) {
+    const s = String(name || '').replace(/^(\[[^\]]*\]\s*)+/, '').trim();
+    if (!s) return '';
+    const toks = s.split(/\s+/).filter(Boolean).filter(x => !/^\[.*\]$/.test(x) && !/^(승인|취소|결제|알림|일시불|할부)$/.test(x));
+    return (toks[0] || s).replace(/[,，]+$/g, '');
+  }
+  function reviewKeyFromRaw(raw) {
+    const cleaned = stripReviewNoise(raw);
+    if (!cleaned) return '';
+    const toks = cleaned.split(' ').filter(Boolean);
+    const pick = toks.find(x => x.length >= 2 && !/(카드|은행|체크|페이)$/.test(x) && !/^(승인|취소|결제|알림|web발신)$/.test(x));
+    return pick || toks.find(x => x.length >= 2) || '';
+  }
+  function reviewGroupKey(t) {
+    if (!t) return '';
+    const mer = String(t.merchant || '').trim();
+    if (mer) {
+      const brand = stripReviewNoise(normalizeMerchantBrand(mer));
+      if (brand.replace(/\s+/g, '').length >= 2) return brand;
+      const c = stripReviewNoise(mer).split(' ').filter(Boolean).find(x => x.length >= 2);
+      if (c) return c;
+    }
+    return reviewKeyFromRaw(t.raw_text);
+  }
+  function isGroupClassifiable(t) {
+    return !!t && t.type !== 'transfer' && !isTxCanceled(t) && !!t.account_id && num(t.amount) > 0;
+  }
+  function buildReviewGroups(list) {
+    const byKey = new Map();
+    for (const t of (list || [])) {
+      const k = reviewGroupKey(t);
+      if (!k) continue;
+      let g = byKey.get(k); if (!g) { g = { key: k, items: [] }; byKey.set(k, g); }
+      g.items.push(t);
+    }
+    const groups = [], grouped = new Set();
+    for (const g of byKey.values()) {
+      if (g.items.length < 2) continue;
+      const tally = new Map();
+      for (const t of g.items) {
+        const tok = reviewFirstToken(t.merchant) || String(t.merchant || '').trim();
+        if (!tok) continue;
+        const lk = tok.toLowerCase();
+        const o = tally.get(lk) || { tok, n: 0 };
+        o.n++; tally.set(lk, o);
+      }
+      const best = Array.from(tally.values()).sort((a, b) => b.n - a.n)[0];
+      g.label = (best && best.tok) || g.key;
+      g.total = sum(g.items.map(t => num(t.amount)));
+      g.items.sort((a, b) => String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')));
+      g.valid = g.items.filter(isGroupClassifiable);
+      g.missingAccount = g.items.filter(t => !t.account_id && t.type !== 'transfer' && !isTxCanceled(t)).length;
+      groups.push(g);
+      g.items.forEach(t => grouped.add(String(t.id)));
+    }
+    const singles = (list || []).filter(t => !grouped.has(String(t.id)));
+    groups.sort((a, b) => b.items.length - a.items.length || b.total - a.total);
+    return { groups, singles };
+  }
+  function groupSuggestCat(g) {
+    const tally = new Map();
+    for (const t of (g.items || [])) {
+      const c = reviewQuickCatOf(t);
+      if (c) tally.set(c.id, (tally.get(c.id) || 0) + 1);
+    }
+    const best = Array.from(tally.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (best) { const c = S.cats.find(x => x.id === best[0]); if (c) return c; }
+    const c2 = suggestCategory(g.label);
+    return (c2 && S.cats.some(x => x.id === c2.id)) ? c2 : null;
+  }
+  async function classifyReviewGroup(key, catId) {
+    if (S.rvBusy) return;
+    const { groups } = buildReviewGroups(rvVisible());
+    const g = groups.find(x => x.key === key);
+    const cat = S.cats.find(c => c.id === catId);
+    if (!g || !cat) return;
+    const sel = S.rvGroupSel[key] || null;
+    const picked = g.items.filter(t => !sel || sel[String(t.id)] !== false);
+    const valid = picked.filter(isGroupClassifiable);
+    const skipped = picked.length - valid.length;
+    if (!valid.length) {
+      toast(skipped ? `계좌·금액이 비어 있는 ${skipped}건은 바로 분류할 수 없어요. 펼쳐서 카드에서 먼저 선택해 주세요` : '선택한 알림이 없어요', true);
+      return;
+    }
+    S.rvBusy = true;
+    let ok = 0, fail = 0;
+    const done = []; const ruleMers = new Set();
+    try {
+      for (const t of valid) {
+        try {
+          const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: catId, needs_review: false } });
+          if (r && r.ok !== false) {
+            t.category_id = catId; t.needs_review = false; ok++; done.push(t);
+            if (t.merchant) ruleMers.add(String(t.merchant).trim());
+          } else fail++;
+        } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+      }
+      if (S.reviewAutoRule) {
+        for (const mer of ruleMers) {
+          try { await learnMerchantRule(mer, catId); } catch (e) { if (e instanceof AuthError) throw e; }
+        }
+      }
+    } finally { S.rvBusy = false; }
+    const doneIds = new Set(done.map(t => String(t.id)));
+    S.review = (S.review || []).filter(x => !doneIds.has(String(x.id)));
+    delete S.rvGroupSel[key];
+    await new Promise(res => setTimeout(res, 140));
+    try { await loadAll(); } catch (e) { handleErr(e); }
+    let msg = `${ok}건을 '${cat.name}'로 한 번에 정리했어요`;
+    if (skipped) msg += ` · 건너뜀 ${skipped}건`;
+    if (fail) msg += ` · ${fail}건 실패`;
+    toast(msg, fail > 0);
+    render();
+  }
+  function defaultExcludePattern(t) {
+    const mer = String((t && t.merchant) || '').trim();
+    const raw = String((t && t.raw_text) || '');
+    const hay = (mer + ' ' + raw).trim();
+    const brackets = hay.match(/\[[^\[\]]{1,16}\]/g) || [];
+    const bracket = brackets.find(b => !/web\s*발신|국제발신/i.test(b));
+    if (bracket) return bracket.slice(0, 40);
+    const kw = hay.match(/광고|쿠폰|프로모션|이벤트|추천인|초대코드|응모|당첨/);
+    if (kw) return kw[0];
+    const m = mer.replace(/^(\[[^\]]*\]\s*)+/g, '').replace(/\s+/g, ' ').trim();
+    if (m) return m.slice(0, 40);
+    const r = raw.replace(/\[\s*web\s*발신\s*\]/gi, ' ').replace(/\d[\d,]*\s*원?/g, ' ').replace(/\s+/g, ' ').trim();
+    return r.slice(0, 30) || '알림';
+  }
+  function defaultExcludePatternGroup(g) {
+    const first = (g && g.items && g.items[0]) || {};
+    const base = defaultExcludePattern(first);
+    if (/^\[.*\]$/.test(base) || /광고|쿠폰|프로모션|이벤트|추천인|초대코드|응모|당첨/.test(base)) return base;
+    return String((g && g.label) || base).trim().slice(0, 40) || base;
+  }
+  function kstDateTimeLabel(iso) {
+    const ts = Date.parse(iso || '');
+    if (!isFinite(ts)) return '-';
+    const d = kstDate(iso);
+    return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
+
+  /* ── 확인함 묶어보기 카드 · 제외 시트 · 복구함 모달 ── */
+  function reviewGroupItemHTML(g, t, checked) {
+    const valid = isGroupClassifiable(t);
+    const isChecked = valid && !!checked;
+    const badges = [];
+    if (isTxCanceled(t)) badges.push('<span class="mini-badge">취소</span>');
+    if (t.type === 'transfer') badges.push('<span class="mini-badge">이체</span>');
+    if (!t.account_id && t.type !== 'transfer') badges.push('<span class="mini-badge review">계좌 확인</span>');
+    if (num(t.amount) <= 0) badges.push('<span class="mini-badge review">금액 확인</span>');
+    return `<div class="rv-gitem" data-rv-item="${esc(t.id)}">
+      <label class="rv-gcheck"><input type="checkbox" data-rv-group-check="${esc(g.key)}" data-id="${esc(t.id)}" ${isChecked ? 'checked' : ''} ${valid ? '' : 'disabled'} aria-label="${esc(t.merchant || '알림')} 선택"></label>
+      <div class="rv-gmain">
+        <div class="rv-gname"><span class="rv-gname-txt">${esc(t.merchant || '(가맹점 미확인)')}</span> ${badges.join(' ')}</div>
+        <div class="rv-gmeta">${niceDate(dateKey(t.occurred_at))} ${timeKST(t.occurred_at)}</div>
+      </div>
+      <div class="rv-gamt">${won(t.amount)}</div>
+      <button type="button" class="btn btn-sm btn-ghost rv-g-excl" data-act="rev-exclude" data-id="${esc(t.id)}">제외</button>
+    </div>`;
+  }
+  function reviewGroupCardHTML(g) {
+    const open = !!S.rvGroupOpen[g.key];
+    const sel = S.rvGroupSel[g.key] || null;
+    const rec = groupSuggestCat(g);
+    const chips = [];
+    if (g.valid.length) {
+      if (rec) chips.push(`<button type="button" class="qcat-chip rec" data-act="rv-group-cat" data-key="${esc(g.key)}" data-cat="${esc(rec.id)}"><span class="qcat-star">추천</span>${esc((rec.icon ? rec.icon + ' ' : '') + rec.name)}</button>`);
+      for (const c of recentExpenseCats(rec ? 4 : 5)) {
+        if (rec && c.id === rec.id) continue;
+        chips.push(`<button type="button" class="qcat-chip" data-act="rv-group-cat" data-key="${esc(g.key)}" data-cat="${esc(c.id)}">${esc((c.icon ? c.icon + ' ' : '') + c.name)}</button>`);
+      }
+    }
+    const badN = g.items.length - g.valid.length;
+    const meta = g.valid.length
+      ? `${g.valid.length}건 일괄 분류 가능${badN ? ` · 계좌·금액 확인 ${badN}건` : ''}`
+      : '계좌·금액을 확인해야 분류할 수 있어요';
+    return `<div class="review-card rv-group" data-group-key="${esc(g.key)}">
+      <button type="button" class="rv-group-head" data-act="rv-group-toggle" data-key="${esc(g.key)}" aria-expanded="${open}">
+        <span class="rv-group-title"><span class="rv-group-name">${esc(g.label)}</span> <span class="mini-badge">${g.items.length}건</span></span>
+        <span class="rv-group-side"><span class="rv-group-sum">${won(g.total)}</span><span class="rv-group-caret">${open ? '접기 ▴' : '펼치기 ▾'}</span></span>
+      </button>
+      ${open ? `<div class="rv-group-items">${g.items.map(t => reviewGroupItemHTML(g, t, !sel || sel[String(t.id)] !== false)).join('')}</div>` : ''}
+      ${chips.length ? `<div class="review-quick rv-group-chips" aria-label="묶음 일괄 카테고리">${chips.join('')}</div>` : ''}
+      <div class="rv-group-foot">
+        <span class="rv-group-meta">${esc(meta)}</span>
+        <button type="button" class="btn btn-sm btn-ghost rv-group-excl" data-act="rv-exclude-group" data-key="${esc(g.key)}">이 알림 제외</button>
+      </div>
+    </div>`;
+  }
+  function excludeModalHTML(m) {
+    const learn = m.learn !== false;
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal rv-excl-modal" role="dialog" aria-modal="true" aria-label="알림 제외" style="max-width:440px">
+        <div class="modal-head"><h3 class="modal-title">알림 제외</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body">
+          <div class="rv-excl-target">${esc(m.label || '')}</div>
+          <div class="field">
+            <label for="rv-excl-pattern">차단 패턴 (키워드 · 가맹점명)</label>
+            <input class="input" id="rv-excl-pattern" value="${esc(m.pattern || '')}" maxlength="60" placeholder="예: [광고], 쿠폰, 가맹점명" autocomplete="off">
+            <p class="hint" style="margin-top:6px">가맹점명·알림 원문에 이 문구가 들어가면 확인함에서 숨겨요. 복구함에서 언제든 되돌릴 수 있어요.</p>
+          </div>
+          <label class="check rv-excl-learn"><input type="checkbox" id="rv-excl-learn" ${learn ? 'checked' : ''}> 앞으로 이 패턴이 들어간 알림은 자동 제외</label>
+          <p class="hint" style="margin:8px 0 0">DB에서 바로 지우지는 않아요. ${ignoreSyncSlotHTML()}</p>
+          <div class="modal-foot" style="margin-top:14px">
+            <button type="button" class="btn" data-act="modal-close">취소</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-primary" data-act="rv-exclude-confirm">제외하기</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+  function rvTrashRowHTML(it) {
+    const s = it.snapshot || {};
+    const reason = it.reason === 'pattern' ? `패턴 "${it.pattern}" 자동 제외` : '수동 제외';
+    return `<div class="rv-trash-row" data-trash-id="${esc(it.id)}">
+      <div class="rv-trash-name"><b>${esc(s.merchant || '(가맹점 미확인)')}</b><span class="rv-trash-amt">${won(s.amount)}</span></div>
+      <div class="rv-trash-meta">${s.occurred_at ? `${niceDate(dateKey(s.occurred_at))} ${timeKST(s.occurred_at)}` : '날짜 없음'} · ${esc(reason)} · 제외 ${esc(kstDateTimeLabel(it.at))}</div>
+      <div class="rv-trash-actions">
+        <button type="button" class="btn btn-sm btn-primary-soft" data-act="rv-restore" data-id="${esc(it.id)}">복구</button>
+        <button type="button" class="btn btn-sm btn-danger" data-act="rv-purge" data-id="${esc(it.id)}">영구 삭제</button>
+      </div>
+    </div>`;
+  }
+  function rvTrashModalHTML() {
+    const st = S.rvIgnore;
+    const pats = st.patterns || [];
+    const items = (st.items || []).slice().sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    const pruneNote = st.lastPrunedCount ? ` · 최근 자동 정리 ${st.lastPrunedCount}건 (${kstDateTimeLabel(st.lastPrunedAt)})` : '';
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal rv-trash-modal" role="dialog" aria-modal="true" aria-label="제외한 알림 복구함" style="max-width:480px">
+        <div class="modal-head"><h3 class="modal-title">제외한 알림 복구함</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body">
+          <div class="rv-trash-sec">
+            <div class="rv-trash-sec-head"><b>수집 제외 규칙</b><span class="mini-badge">${pats.length}개</span><span class="rv-trash-sync">${ignoreSyncSlotHTML()}</span></div>
+            ${pats.length ? `<div class="rv-pat-list">${pats.map(p => `<div class="rv-pat-row" data-pattern-id="${esc(p.id)}"><code class="rv-pat">${esc(p.text)}</code><button type="button" class="btn btn-sm btn-ghost rv-pat-del" data-act="rv-pattern-del" data-id="${esc(p.id)}">삭제</button></div>`).join('')}</div>
+              <p class="hint">패턴을 삭제하면 그 패턴으로 숨긴 알림이 확인함으로 돌아와요.</p>`
+              : '<p class="hint">자동 제외 패턴이 없어요. 알림 카드의 <b>제외</b>에서 패턴을 기억시킬 수 있어요.</p>'}
+          </div>
+          <div class="rv-trash-sec">
+            <div class="rv-trash-sec-head"><b>임시 보관함</b><span class="mini-badge" id="rv-trash-count">${items.length}건</span>${items.length ? `<button type="button" class="btn btn-sm btn-danger rv-trash-clear" data-act="rv-trash-clear">전체 비우기</button>` : ''}</div>
+            <p class="hint">확인함에서 제외한 알림을 DB에서 바로 지우지 않고 잠시 보관해요. 30일 지난 기록은 자동 정리돼요${esc(pruneNote)}.</p>
+            ${items.length ? `<div class="rv-trash-list">${items.map(rvTrashRowHTML).join('')}</div>` : '<div class="empty" style="padding:18px">복구함이 비어 있어요</div>'}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+  function openExcludeModal(ids, pattern, label) {
+    const clean = (ids || []).map(String).filter(Boolean);
+    if (!clean.length) return;
+    openModal({ type: 'exclude', ids: clean, pattern: pattern || '', label: label || '', learn: true });
+  }
+  async function confirmExcludeFromModal() {
+    const m = S.modal;
+    if (!m || m.type !== 'exclude') return;
+    const pattern = String(($('#rv-excl-pattern') || {}).value || '').trim().slice(0, 60);
+    const learnOn = !!(($('#rv-excl-learn') || {}).checked) && !!pattern;
+    const targetIds = new Set((m.ids || []).map(String));
+    const st = S.rvIgnore;
+    let patObj = null;
+    if (learnOn) patObj = addIgnorePatternLocal(pattern);
+    const existing = new Set((st.items || []).map(x => String(x.id)));
+    let excluded = 0, same = 0;
+    const moved = [];
+    for (const t of (S.review || [])) {
+      const id = String(t.id);
+      const isTarget = targetIds.has(id);
+      const patMatch = learnOn ? !!patternMatchOf(t) : false;
+      if (!isTarget && !patMatch) continue;
+      if (existing.has(id)) continue;
+      existing.add(id);
+      st.allowIds = (st.allowIds || []).filter(x => x !== id);
+      st.items.push(makeTrashRecord(t, patMatch ? 'pattern' : 'manual', patMatch ? patObj.text : ''));
+      excluded++; if (!isTarget) same++;
+      moved.push(id);
+    }
+    if (excluded) {
+      saveReviewIgnore();
+      const movedSet = new Set(moved);
+      if (S.tx && S.tx.length) S.tx = S.tx.filter(t => !movedSet.has(String(t.id)));
+      if (S.trend && Array.isArray(S.trend.tx)) S.trend.tx = S.trend.tx.filter(t => !movedSet.has(String(t.id)));
+    }
+    closeModal();
+    render();
+    if (!excluded) { toast('이미 제외된 알림이에요'); return; }
+    let msg;
+    if (same) msg = `같은 패턴 ${same}건도 같이 제외했어요`;
+    else msg = learnOn ? `알림 ${excluded}건을 제외하고 '${patObj.text}' 패턴을 기억할게요` : `알림 ${excluded}건을 제외했어요`;
+    toast(msg);
+    if (learnOn && patObj) addIgnoreRuleRemote(patObj).catch(() => { });
+  }
+  function restoreTrashItem(id) {
+    const st = S.rvIgnore;
+    const sid = String(id);
+    const rec = (st.items || []).find(x => String(x.id) === sid);
+    if (!rec) return;
+    st.items = st.items.filter(x => String(x.id) !== sid);
+    const snap = rec.snapshot || {};
+    // 패턴 자동 제외였다면 이 알림은 단일 예외(allowIds)로 둬서 다시 숨겨지지 않게 한다
+    const pat = patternMatchOf(snap);
+    if (pat && !(st.allowIds || []).map(String).includes(sid)) st.allowIds = (st.allowIds || []).concat([sid]);
+    saveReviewIgnore();
+    if (S.modal && S.modal.type === 'rvTrash') renderModal();
+    render();
+    toast(pat ? '확인함으로 되돌렸어요 · 이 알림은 패턴 자동 제외에서 예외로 둘게요' : '확인함으로 되돌렸어요');
+  }
+  async function purgeTrashItem(id) {
+    const st = S.rvIgnore;
+    const sid = String(id);
+    const rec = (st.items || []).find(x => String(x.id) === sid);
+    if (!rec) return;
+    if (!confirm('이 알림을 영구 삭제할까요?\n되돌릴 수 없어요.')) return;
+    let ok = false;
+    const txId = (rec.snapshot && rec.snapshot.id != null) ? rec.snapshot.id : rec.id;
+    try {
+      const r = await rpc('ledger_tx_delete', { p_token: S.token, p_id: txId });
+      ok = !!(r && r.ok !== false);
+    } catch (e) { if (e instanceof AuthError) throw e; ok = false; }
+    st.items = st.items.filter(x => String(x.id) !== sid);
+    saveReviewIgnore();
+    S.review = (S.review || []).filter(x => String(x.id) !== sid);
+    S.tx = (S.tx || []).filter(x => String(x.id) !== sid);
+    if (S.modal && S.modal.type === 'rvTrash') renderModal();
+    render();
+    toast(ok ? '영구 삭제했어요' : 'DB에서는 지우지 못해 이 기기 목록에서만 제거했어요', !ok);
+  }
+  async function clearTrashAll() {
+    const st = S.rvIgnore;
+    const items = (st.items || []).slice();
+    if (!items.length) return;
+    if (!confirm(`복구함의 ${items.length}건을 모두 영구 삭제할까요?\n되돌릴 수 없어요.`)) return;
+    let ok = 0, fail = 0;
+    const ids = new Set();
+    for (const it of items) {
+      ids.add(String(it.id));
+      try {
+        const txId = (it.snapshot && it.snapshot.id != null) ? it.snapshot.id : it.id;
+        const r = await rpc('ledger_tx_delete', { p_token: S.token, p_id: txId });
+        if (r && r.ok !== false) ok++; else fail++;
+      } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+    }
+    st.items = [];
+    saveReviewIgnore();
+    S.review = (S.review || []).filter(x => !ids.has(String(x.id)));
+    S.tx = (S.tx || []).filter(x => !ids.has(String(x.id)));
+    if (S.modal && S.modal.type === 'rvTrash') renderModal();
+    render();
+    toast(fail ? `${ok}건 영구 삭제 · ${fail}건은 이 기기 목록에서만 제거했어요` : `${ok}건을 영구 삭제했어요`, fail > 0);
+  }
+  async function deleteIgnorePatternById(patId) {
+    const st = S.rvIgnore;
+    const sid = String(patId);
+    const p = (st.patterns || []).find(x => String(x.id) === sid);
+    if (!p) return;
+    st.patterns = st.patterns.filter(x => String(x.id) !== sid);
+    // 이 패턴으로 숨긴(자동 제외) 보관 기록은 확인함으로 되돌린다
+    const low = String(p.text || '').trim().toLowerCase();
+    const isMine = it => it.reason === 'pattern' && String(it.pattern || '').trim().toLowerCase() === low;
+    const back = (st.items || []).filter(isMine);
+    st.items = (st.items || []).filter(it => !isMine(it));
+    saveReviewIgnore();
+    syncIgnoredReview(); // 다른 남은 패턴과도 맞으면 다시 보관
+    if (S.modal && S.modal.type === 'rvTrash') renderModal();
+    render();
+    toast(back.length ? `패턴을 삭제했어요 · ${back.length}건을 확인함으로 되돌렸어요` : '패턴을 삭제했어요');
+    deleteIgnoreRuleRemote(p).catch(() => { });
   }
 
   function txRowHTML(t) {
@@ -1663,7 +2261,7 @@
     return out.sort((a, b) => b.count - a.count || b.items.length - a.items.length);
   }
   function similarGroupFor(brand, scope) {
-    const list = scope === 'review' ? S.review : S.tx;
+    const list = scope === 'review' ? rvVisible() : S.tx;
     return detectSimilarMerchants(list).find(g => g.brand === brand) || null;
   }
   function similarBannerHTML(list, scope) {
@@ -1698,7 +2296,7 @@
 
   /* ═══════════════ 체크박스 일괄 관리 액션바 ═══════════════ */
   function bulkSelectableList(scope) {
-    if (scope === 'rv') return S.review || [];
+    if (scope === 'rv') return rvVisible();
     let filtered = applyFilters(S.tx);
     if (S.txView === 'merchant') filtered = filtered.filter(t => !isTxCanceled(t) && t.type === 'expense');
     if (S.txView === 'calendar' && S.calDay) filtered = filtered.filter(t => dateKey(t.occurred_at) === S.calDay);
@@ -1720,7 +2318,7 @@
     const on = isRv ? S.rvBulkMode : S.bulkMode;
     if (!on) return '';
     const sel = isRv ? S.rvBulkSel : S.bulkSel;
-    const list = isRv ? S.review : S.tx;
+    const list = isRv ? rvVisible() : S.tx;
     const chosen = list.filter(t => sel[t.id]);
     const nTarget = bulkSelectableList(scope).length;
     const allSel = bulkAllSelected(scope);
@@ -1769,7 +2367,7 @@
     if (S.bulkBusy) return;
     const isRv = scope === 'rv';
     const sel = isRv ? S.rvBulkSel : S.bulkSel;
-    const list = isRv ? S.review : S.tx;
+    const list = isRv ? rvVisible() : S.tx;
     const chosen = list.filter(t => sel[t.id]);
     if (!chosen.length) return;
     let catId = null, cat = null;
@@ -1936,7 +2534,7 @@
   }
   function reviewSuggestionList() {
     const out = [];
-    for (const t of (S.review || [])) {
+    for (const t of rvVisible()) {
       const c = reviewQuickCatOf(t);
       if (c) out.push({ t, cat: c });
     }
@@ -2327,6 +2925,7 @@
       <div class="review-foot">
         <span style="font-size:12px;color:var(--muted)">${t.source === 'import' ? '명세서 가져오기' : '알림 자동입력'} · ${esc((am[t.account_id] && am[t.account_id].name) || '계좌 미지정')}</span>
         <div class="review-actions">
+          <button class="btn btn-sm btn-ghost" data-act="rev-exclude" data-id="${t.id}">제외</button>
           <button class="btn btn-sm btn-danger" data-act="review-del" data-id="${t.id}">삭제</button>
           <button class="btn btn-sm btn-primary" data-act="review-save" data-id="${t.id}">확인 저장</button>
         </div>
@@ -2335,18 +2934,45 @@
   }
 
   function reviewHTML() {
+    const list = rvVisible();
+    const n = list.length;
+    const trashN = (S.rvIgnore.items || []).length;
+    const patN = (S.rvIgnore.patterns || []).length;
+    let body = '';
+    if (!n) {
+      body = `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`;
+    } else if (S.rvView === 'group') {
+      const bg = buildReviewGroups(list);
+      body = (bg.groups.length
+        ? bg.groups.map(reviewGroupCardHTML).join('')
+        : `<div class="card"><div class="empty" style="padding:20px">비슷한 알림이 2건 이상 모이면 여기에서 묶여 보여요</div></div>`)
+        + (bg.singles.length ? `<div class="rv-singles-head">그 외 1건짜리 알림 ${bg.singles.length}건</div>` + bg.singles.map(reviewCardHTML).join('') : '');
+    } else {
+      body = list.map(reviewCardHTML).join('');
+    }
     return `
     <div class="page-head">
-      <div><div class="page-title">알림 확인함</div><div class="page-sub">자동으로 들어온 알림·명세서 중 확인이 필요한 내역 ${S.review.length}건</div></div>
+      <div><div class="page-title">알림 확인함</div><div class="page-sub">자동으로 들어온 알림·명세서 중 확인이 필요한 내역 ${n}건</div></div>
       <div class="head-actions">
-        ${S.review.length ? `<button class="btn btn-sm ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
-        ${S.rvBulkMode && S.review.length ? `<button class="btn btn-sm btn-select-all" data-act="rv-bulk-select-all">${bulkSelectAllLabel('rv')}</button>` : ''}
+        ${n ? `<button class="btn btn-sm ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
+        ${S.rvBulkMode && n ? `<button class="btn btn-sm btn-select-all" data-act="rv-bulk-select-all">${bulkSelectAllLabel('rv')}</button>` : ''}
         <button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button>
       </div>
     </div>
-    ${S.review.length ? reviewToolbarHTML() : ''}
-    ${similarBannerHTML(S.review, 'review')}
-    ${S.review.length ? S.review.map(reviewCardHTML).join('') : `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`}${bulkBarHTML('rv')}`;
+    <div class="rv-topbar">
+      <div class="rv-seg" role="tablist" aria-label="확인함 보기 방식">
+        <button type="button" class="rv-seg-btn ${S.rvView === 'each' ? 'on' : ''}" data-act="rv-view" data-val="each" role="tab" aria-selected="${S.rvView === 'each'}">개별 보기</button>
+        <button type="button" class="rv-seg-btn ${S.rvView === 'group' ? 'on' : ''}" data-act="rv-view" data-val="group" role="tab" aria-selected="${S.rvView === 'group'}">묶어보기</button>
+      </div>
+      <div class="rv-top-actions">
+        <button type="button" class="btn btn-sm rv-trash-btn" data-act="rv-trash-open">복구함 (${trashN})</button>
+        <button type="button" class="btn btn-sm rv-rules-btn" data-act="rv-rules-open">수집 제외 규칙 (${patN}개)</button>
+      </div>
+    </div>
+    <div class="rv-sync-row">${ignoreSyncSlotHTML()}</div>
+    ${n ? reviewToolbarHTML() : ''}
+    ${n ? similarBannerHTML(list, 'review') : ''}
+    ${body}${n ? bulkBarHTML('rv') : ''}`;
   }
 
   /* ═══════════════ settings ═══════════════ */
@@ -2487,6 +3113,8 @@
     else if (m.type === 'annual') html = annualModalHTML();
     else if (m.type === 'exit') html = exitModalHTML();
     else if (m.type === 'similar') html = similarModalHTML(m);
+    else if (m.type === 'exclude') html = excludeModalHTML(m);
+    else if (m.type === 'rvTrash') html = rvTrashModalHTML();
     root.innerHTML = html;
     document.body.style.overflow = 'hidden';
     if (m.type === 'tx') syncTxFields();
@@ -2937,7 +3565,9 @@
       case 'tab': {
         const nextTab = safeTab(el.dataset.tab);
         if (S.tab === 'settings' && nextTab !== 'settings') S.reveal = {}; // 민감 정보 보기는 설정을 떠나면 다시 가림
-        S.tab = nextTab; closeModal(); render(); window.scrollTo(0, 0); break;
+        S.tab = nextTab; closeModal(); render(); window.scrollTo(0, 0);
+        if (nextTab === 'review' && S.token) pullIgnoreRules().catch(() => { });
+        break;
       }
       case 'month-prev': S.month = addMonth(S.month, -1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'month-next': S.month = addMonth(S.month, 1); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
@@ -3041,11 +3671,44 @@
       case 'tx-bulk-cancel': await bulkApply('tx', 'cancel'); break;
       case 'rv-bulk-toggle': S.rvBulkMode = !S.rvBulkMode; S.rvBulkSel = {}; render(); break;
       case 'rv-bulk-select-all': {
-        const list = S.review || [];
+        const list = rvVisible();
         if (bulkAllSelected('rv')) list.forEach(t => delete S.rvBulkSel[t.id]);
         else list.forEach(t => { S.rvBulkSel[t.id] = true; });
         render(); break;
       }
+      case 'rv-view': {
+        const next = el.dataset.val === 'group' ? 'group' : 'each';
+        if (S.rvView !== next) { S.rvView = next; saveRvView(); }
+        render(); break;
+      }
+      case 'rv-group-toggle': {
+        const k = el.dataset.key || '';
+        if (!k) break;
+        if (S.rvGroupOpen[k]) delete S.rvGroupOpen[k]; else S.rvGroupOpen[k] = true;
+        render(); break;
+      }
+      case 'rv-group-cat': await classifyReviewGroup(el.dataset.key || '', el.dataset.cat || ''); break;
+      case 'rev-exclude': {
+        const t = (S.review || []).find(x => String(x.id) === String(el.dataset.id));
+        if (!t) break;
+        openExcludeModal([t.id], defaultExcludePattern(t), `${t.merchant || '(가맹점 미확인)'} · ${won(t.amount)} · ${niceDate(dateKey(t.occurred_at))}`);
+        break;
+      }
+      case 'rv-exclude-group': {
+        const { groups } = buildReviewGroups(rvVisible());
+        const g = groups.find(x => x.key === (el.dataset.key || ''));
+        if (!g) break;
+        openExcludeModal(g.items.map(t => t.id), defaultExcludePatternGroup(g), `${g.label} ${g.items.length}건 · ${won(g.total)}`);
+        break;
+      }
+      case 'rv-exclude-confirm': await confirmExcludeFromModal(); break;
+      case 'rv-trash-open': case 'rv-rules-open':
+        openModal({ type: 'rvTrash' });
+        break;
+      case 'rv-restore': restoreTrashItem(el.dataset.id || ''); break;
+      case 'rv-purge': await purgeTrashItem(el.dataset.id || ''); break;
+      case 'rv-trash-clear': await clearTrashAll(); break;
+      case 'rv-pattern-del': await deleteIgnorePatternById(el.dataset.id || ''); break;
       case 'rv-bulk-clear': S.rvBulkSel = {}; render(); break;
       case 'rv-bulk-apply': await bulkApply('rv', 'category'); break;
       case 'rv-bulk-cancel': await bulkApply('rv', 'cancel'); break;
@@ -3694,6 +4357,22 @@
     if (rvCb) {
       if (rvCb.checked) S.rvBulkSel[rvCb.dataset.bulkRv] = true; else delete S.rvBulkSel[rvCb.dataset.bulkRv];
       render(); return;
+    }
+    const gCb = ev.target.closest && ev.target.closest('[data-rv-group-check]');
+    if (gCb) {
+      const key = gCb.dataset.rvGroupCheck, gid = String(gCb.dataset.id || '');
+      const { groups } = buildReviewGroups(rvVisible());
+      const g = groups.find(x => x.key === key);
+      if (g) {
+        const prev = S.rvGroupSel[key] || null;
+        const next = {};
+        for (const it of g.items) {
+          if (!isGroupClassifiable(it)) continue;
+          next[String(it.id)] = String(it.id) === gid ? !!gCb.checked : !prev || prev[String(it.id)] !== false;
+        }
+        S.rvGroupSel[key] = next;
+      }
+      return;
     }
     const el = ev.target.closest('[data-change]');
     if (!el) return;
