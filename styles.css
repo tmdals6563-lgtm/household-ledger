@@ -925,3 +925,59 @@ textarea.input{height:auto;padding:12px 14px;resize:vertical;line-height:1.5}
   .rv-gitem{gap:6px;padding:9px 8px}
   .rv-g-excl{padding:0 8px!important}
 }
+
+/* ── v22: 비슷한 결제처 카테고리 선택 · 확인함 추천 일괄 정리 미리보기 모달 ── */
+.similar-field{margin:12px 0 0}
+.similar-field .input,.similar-field .select{height:44px;border-radius:13px;font-size:14px}
+.similar-rec-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.similar-rec.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.similar-modal .modal-foot{flex-wrap:nowrap;gap:6px;align-items:stretch}
+.similar-modal .modal-foot .spacer{display:none}
+.similar-modal .modal-foot .btn{height:44px;padding:0 11px;font-size:13px;flex:none}
+.similar-modal .modal-foot .btn-primary{flex:1 1 auto;min-width:0;white-space:normal;line-height:1.25;height:auto;min-height:44px;padding-top:7px;padding-bottom:7px}
+
+.rvq-modal{max-width:520px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
+.rvq-modal .modal-head{gap:8px;flex:none;align-items:center}
+.rvq-modal .modal-title{flex:1;min-width:0;font-size:17px}
+.rvq-head-n{flex:none}
+.rvq-top{flex:none;padding:8px 16px 10px;border-bottom:1px solid var(--line)}
+.rvq-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rvq-stats{font-size:13px;color:var(--sub);font-weight:700}
+.rvq-stats b{color:var(--text);font-weight:800}
+.rvq-selbtns{display:inline-flex;gap:6px}
+.rvq-selbtns .btn{height:32px;padding:0 10px;font-size:12.5px;border-radius:10px}
+.rvq-filters{display:flex;gap:6px;margin-top:8px;min-width:0}
+.rvq-filters .input{flex:1 1 0;min-width:0;width:auto;height:38px;border-radius:11px;font-size:13px;padding:0 11px}
+.rvq-filters .select{flex:1 1 0;min-width:0;width:auto;height:38px;border-radius:11px;font-size:12.5px;padding:0 28px 0 10px;background-position:right 10px center}
+.rvq-invalid{margin-top:6px}
+.rvq-list{flex:1 1 auto;min-height:120px;overflow-y:auto;overflow-x:hidden;padding:8px 12px;-webkit-overflow-scrolling:touch}
+.rvq-row{display:flex;align-items:flex-start;gap:8px;padding:10px 4px;border-bottom:1px solid var(--line);min-width:0}
+.rvq-row:last-child{border-bottom:0}
+.rvq-row.off{opacity:.55}
+.rvq-row.changed{background:#f5f9ff;box-shadow:inset 3px 0 0 var(--blue);border-radius:10px}
+.rvq-row.skip{background:#fffaf3;box-shadow:inset 3px 0 0 #fdba74;border-radius:10px}
+.rvq-check{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;margin-top:2px}
+.rvq-check input{width:20px;height:20px;accent-color:var(--blue);margin:0}
+.rvq-main{flex:1;min-width:0}
+.rvq-rtop{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+.rvq-name{font-size:13.5px;font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rvq-amt{font-size:13px;font-weight:800;white-space:nowrap;flex:none}
+.rvq-meta{font-size:11.5px;color:var(--muted);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rvq-ctrls{display:flex;align-items:center;gap:6px;margin-top:6px;min-width:0}
+.rvq-badge{flex:none;font-size:11.5px;padding:3px 8px;display:inline-flex}
+.rvq-cat{flex:1 1 auto;min-width:0;width:auto;height:36px;border-radius:10px;font-size:12.5px;padding:0 28px 0 10px;background-position:right 10px center}
+.rvq-raw{display:block;width:100%;margin-top:5px;border:0;background:transparent;padding:0;text-align:left;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;font-family:inherit}
+.rvq-raw.open{white-space:normal;word-break:break-all;line-height:1.45;color:var(--sub)}
+.rvq-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#fff}
+.rvq-auto-rule{font-size:12.5px;gap:6px}
+.rvq-auto-rule input{width:18px;height:18px;accent-color:var(--blue);margin:0}
+.rvq-foot-btns{display:inline-flex;gap:6px;margin-left:auto}
+.rvq-foot-btns .btn{height:38px;padding:0 12px;font-size:13px;border-radius:11px;white-space:nowrap}
+.rvq-apply{font-weight:800}
+@media (max-width:420px){
+  .rvq-modal{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px)}
+  .rvq-modal .modal-head{padding:16px 14px 6px}
+  .rvq-top{padding:8px 12px 10px}
+  .rvq-list{padding:6px 8px}
+  .rvq-foot{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+}

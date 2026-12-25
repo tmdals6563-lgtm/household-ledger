@@ -2273,21 +2273,100 @@
       <span class="similar-go">확인 ›</span>
     </button>`).join('')}</div>`;
   }
+  // 한국어 조사 '로/으로' — 받침 있는 말은 '으로', 없으면 '로'
+  function josaRo(word) {
+    const s = String(word || '');
+    const ch = s.replace(/['"’”\)\]]+$/g, '').slice(-1);
+    const code = ch ? ch.charCodeAt(0) : 0;
+    if (code < 0xac00 || code > 0xd7a3) return s + '로';
+    return s + (((code - 0xac00) % 28) ? '으로' : '로');
+  }
+  // 통일 이름 기본값 — 브랜드와 같은 정규화 값을 가진 원본 이름의 첫 조각에서 대소문자·원표기를 살린다
+  function similarRepName(brand, variants) {
+    const b = String(brand || '').trim();
+    const nb = normalizeMerchantBrand(b);
+    for (const v of (variants || [])) {
+      const parts = String(v.name || '').trim().split(/[\s\-–—\/|,\u00b7:()\[\]]+/).filter(Boolean);
+      for (const p of parts) {
+        if (nb && normalizeMerchantBrand(p) === nb) {
+          const tok = p.replace(/주식회사|㈜|\(주\)/g, '').replace(/_주$/g, '').replace(/^_+|_+$/g, '').trim();
+          if (tok) return tok;
+        }
+      }
+    }
+    return b;
+  }
+  function similarCatOptionsHTML(g, selId) {
+    const hasExpense = g.items.some(t => t.type !== 'income');
+    const hasIncome = g.items.some(t => t.type === 'income');
+    const opt = c => `<option value="${esc(c.id)}" ${selId === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`;
+    const exp = S.cats.filter(c => c.kind !== 'income');
+    const inc = S.cats.filter(c => c.kind === 'income');
+    let html = `<option value="" ${selId ? '' : 'selected'}>선택 안 함(기존 유지)</option>`;
+    if (hasExpense || !hasIncome) html += `<optgroup label="지출 카테고리">${exp.map(opt).join('')}</optgroup>`;
+    if (hasIncome) html += `<optgroup label="수입 카테고리">${inc.map(opt).join('')}</optgroup>`;
+    return html;
+  }
+  function similarRepValue(m, g) {
+    const el = $('#similar-rep-name');
+    const v = el ? String(el.value || '').trim() : String(m.repName == null ? '' : m.repName).trim();
+    return v || g.brand;
+  }
+  function similarCatValue(m) {
+    const el = $('#similar-cat');
+    return el ? String(el.value || '') : String(m.catId || '');
+  }
+  function similarPendingCount(g, repName, catId) {
+    return g.items.filter(t => String(t.merchant || '').trim() !== repName || (catId && (t.category_id || '') !== catId)).length;
+  }
+  function syncSimilarModalControls() {
+    const m = S.modal;
+    if (!m || m.type !== 'similar') return;
+    const g = similarGroupFor(m.brand, m.scope);
+    if (!g) return;
+    const repName = similarRepValue(m, g);
+    const catId = similarCatValue(m);
+    const cat = catId ? S.cats.find(c => c.id === catId) : null;
+    const btn = $('#modal-root [data-act="similar-unify"]');
+    if (btn) {
+      btn.textContent = cat ? `같은 곳 · ${josaRo(`'${cat.name}'`)} 통일` : '같은 곳 · 이름만 통일';
+      btn.disabled = similarPendingCount(g, repName, catId) === 0;
+    }
+    document.querySelectorAll('#modal-root .similar-rec').forEach(ch => ch.classList.toggle('on', ch.dataset.cat === catId));
+  }
   function similarModalHTML(m) {
     const g = similarGroupFor(m.brand, m.scope);
     if (!g) return '';
-    const target = g.targetCat || suggestCategory(m.brand);
+    const rec = suggestCategory(m.brand);
+    if (m.catInit !== true) { const auto = g.targetCat || rec; m.catId = auto ? auto.id : ''; m.catInit = true; }
+    if (m.repName == null) m.repName = similarRepName(g.brand, g.variants);
+    const selCatId = (m.catId && S.cats.some(c => c.id === m.catId)) ? m.catId : '';
+    const cat = selCatId ? S.cats.find(c => c.id === selCatId) : null;
+    const repName = String(m.repName || g.brand).trim() || g.brand;
+    const recChip = rec ? `<button type="button" class="suggest-chip similar-rec ${selCatId === rec.id ? 'on' : ''}" data-act="similar-cat-pick" data-cat="${esc(rec.id)}">추천: ${esc(rec.name)}</button>` : '';
+    const addChip = canSuggestFuelAdd(m.brand) ? fuelAddChipHTML('similar', null) : '';
+    const pending = similarPendingCount(g, repName, selCatId);
     return `<div class="modal-backdrop" data-act="modal-backdrop">
-      <div class="modal" role="dialog" aria-modal="true" aria-label="비슷한 결제처 확인" style="max-width:420px">
+      <div class="modal similar-modal" role="dialog" aria-modal="true" aria-label="비슷한 결제처 확인" style="max-width:420px">
         <div class="modal-head"><h3 class="modal-title">"${esc(g.brand)}" 비슷한 결제처 ${g.count}곳 발견</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
         <div class="modal-body">
-          <p class="modal-sub">같은 가게라면 카테고리를 하나로 통일해요. 이름만 조금 다를 뿐 같은 브랜드예요.</p>
+          <p class="modal-sub">같은 가게라면 이름과 카테고리를 하나로 통일해요. 이름만 조금 다를 뿐 같은 브랜드예요.</p>
           <div class="similar-items">${g.variants.map(v => `<div class="similar-item"><b>${esc(v.name)}</b><span class="similar-item-meta"><span class="mini-badge ${v.category_id ? '' : 'review'}">${esc(v.categoryName)}</span> ${v.count}건 · ${won(v.amount)}</span></div>`).join('')}</div>
-          <label class="check" style="margin:12px 0 4px"><input type="checkbox" id="similar-add-rule"> 앞으로도 자동 분류 규칙에 추가</label>
+          <div class="field similar-field">
+            <label for="similar-rep-name">통일 이름 (가맹점명)</label>
+            <input class="input" id="similar-rep-name" value="${esc(repName)}" maxlength="40" placeholder="${esc(g.brand)}" autocomplete="off" data-input="similar-rep-name">
+          </div>
+          <div class="field similar-field">
+            <label for="similar-cat">카테고리 (선택)</label>
+            <select class="select" id="similar-cat" data-change="similar-cat" aria-label="통일할 카테고리">${similarCatOptionsHTML(g, selCatId)}</select>
+            ${(recChip || addChip) ? `<div class="similar-rec-row">${recChip}${addChip}</div>` : ''}
+            <p class="hint" style="margin-top:6px">카테고리를 고르지 않으면 이름만 통일하고 기존 카테고리는 그대로 둬요.</p>
+          </div>
+          <label class="check" style="margin:4px 0 4px"><input type="checkbox" id="similar-add-rule"> 앞으로도 자동 분류 규칙에 추가 (카테고리를 고르면 저장)</label>
           <div class="modal-foot" style="margin-top:12px">
             <button class="btn" data-act="similar-hide">아니요(숨기기)</button>
             <span class="spacer"></span>
-            <button class="btn btn-primary" data-act="similar-unify" ${target ? '' : 'disabled'}>${target ? `같은 곳 · '${esc(target.name)}'으로 통일` : '같은 곳으로 통일'}</button>
+            <button class="btn btn-primary" data-act="similar-unify" ${pending ? '' : 'disabled'}>${cat ? `같은 곳 · ${esc(josaRo(`'${cat.name}'`))} 통일` : '같은 곳 · 이름만 통일'}</button>
           </div>
         </div>
       </div>
@@ -2623,39 +2702,168 @@
     toast('취소로 정리했어요');
     render();
   }
-  async function quickClassifyAllReview() {
-    if (S.rvQuickBusy) return;
+  /* ── 확인함 추천 일괄 정리 상세 미리보기·수정 모달 (v22) ──
+     예전 confirm() 창 대신 추천 대상이 많은(87건 등) 경우에도 한 줄씩 보고 체크·카테고리를 고친 뒤 적용한다. */
+  function openReviewQuickModal() {
     const all = reviewSuggestionList();
     const list = reviewBulkTargets();
     const skipped = all.length - list.length;
     if (!list.length) { toast(skipped ? '계좌·금액이 비어 있는 거래뿐이에요. 카드에서 먼저 선택해 주세요' : '추천 카테고리가 있는 거래가 없어요', skipped > 0); return; }
-    const lines = list.slice(0, 10).map(m => `· ${m.t.merchant || '(가맹점 미확인)'} → ${m.cat.name}`);
-    if (list.length > 10) lines.push(`· … 외 ${list.length - 10}건`);
-    if (skipped) lines.push(`· 계좌·금액 확인이 필요한 ${skipped}건은 건너뜀`);
-    const ask = `추천 카테고리로 ${list.length}건을 한 번에 정리할까요?\n\n${lines.join('\n')}\n\n규칙 자동 학습: ${S.reviewAutoRule ? '켜짐 — 같은 가맹점 규칙도 저장' : '꺼짐'}`;
-    if (!confirm(ask)) return;
-    S.rvQuickBusy = true; render();
-    let ok = 0, fail = 0; const ruleTargets = new Map();
+    const items = list.map(m => ({ id: String(m.t.id), t: m.t, rec: m.cat }));
+    const sel = {}, catPick = {};
+    for (const it of items) { sel[it.id] = true; catPick[it.id] = it.rec.id; }
+    openModal({ type: 'rvQuick', items, sel, catPick, q: '', catF: '', invalidCount: skipped, busy: false });
+  }
+  async function quickClassifyAllReview() { openReviewQuickModal(); }
+  function rvQuickFiltered(m) {
+    const q = String(m.q || '').trim().toLowerCase();
+    return (m.items || []).filter(it => {
+      if (m.catF && it.rec.id !== m.catF) return false;
+      if (!q) return true;
+      const hay = [it.t.merchant, it.t.raw_text, it.t.memo].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  function rvQuickSelectedCount(m) {
+    let n = 0;
+    for (const it of (m.items || [])) {
+      if (m.sel[it.id] && m.catPick[it.id] && S.cats.some(c => c.id === m.catPick[it.id])) n++;
+    }
+    return n;
+  }
+  function rvQuickCatOptionsHTML(selId) {
+    const opt = c => `<option value="${esc(c.id)}" ${selId === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)}</option>`;
+    const exp = S.cats.filter(c => c.kind !== 'income');
+    const inc = S.cats.filter(c => c.kind === 'income');
+    return `<option value="" ${selId ? '' : 'selected'}>건너뛰기(선택 안 함)</option>`
+      + (exp.length ? `<optgroup label="지출 카테고리">${exp.map(opt).join('')}</optgroup>` : '')
+      + (inc.length ? `<optgroup label="수입 카테고리">${inc.map(opt).join('')}</optgroup>` : '');
+  }
+  function rvQuickRowHTML(m, it) {
+    const t = it.t;
+    const id = it.id;
+    const checked = !!m.sel[id];
+    const picked = m.catPick[id] && S.cats.some(c => c.id === m.catPick[id]) ? m.catPick[id] : '';
+    const changed = !!picked && picked !== it.rec.id;
+    const skip = checked && !picked;
+    const am = accMap();
+    const accName = (am[t.account_id] && am[t.account_id].name) || '계좌 미지정';
+    const rawLine = String(t.raw_text || t.memo || '').trim();
+    return `<div class="rvq-row ${checked ? '' : 'off'} ${changed ? 'changed' : ''} ${skip ? 'skip' : ''}" data-rvq-id="${esc(id)}" data-rec="${esc(it.rec.id)}">
+      <label class="rvq-check"><input type="checkbox" data-rvq-check="${esc(id)}" ${checked ? 'checked' : ''} aria-label="${esc(t.merchant || '거래')} 선택"></label>
+      <div class="rvq-main">
+        <div class="rvq-rtop"><b class="rvq-name">${esc(t.merchant || '(가맹점 미확인)')}</b><span class="rvq-amt num">${won(num(t.amount))}</span></div>
+        <div class="rvq-meta">${niceDate(dateKey(t.occurred_at))} ${timeKST(t.occurred_at)} · ${esc(accName)}</div>
+        <div class="rvq-ctrls">
+          <span class="suggest-chip rvq-badge">추천: ${esc(it.rec.name)}</span>
+          <select class="select rvq-cat" data-rvq-cat="${esc(id)}" aria-label="${esc(t.merchant || '거래')} 카테고리">${rvQuickCatOptionsHTML(picked)}</select>
+        </div>
+        ${rawLine ? `<button type="button" class="rvq-raw" data-act="rvq-raw" data-id="${esc(id)}" title="눌러서 원문 펼치기">${esc(rawLine)}</button>` : ''}
+      </div>
+    </div>`;
+  }
+  function rvQuickListHTML(m) {
+    const list = rvQuickFiltered(m);
+    if (!list.length) return `<div class="empty" style="padding:22px">조건에 맞는 거래가 없어요</div>`;
+    return list.map(it => rvQuickRowHTML(m, it)).join('');
+  }
+  function rvQuickCountsUpdate(m) {
+    const M = rvQuickSelectedCount(m);
+    const sc = $('#rvq-sel-count'); if (sc) sc.textContent = String(M);
+    const btn = $('#rvq-apply');
+    if (btn && !m.busy) { btn.textContent = `선택한 ${M}건 정리 적용`; btn.disabled = M === 0; }
+  }
+  function rvQuickModalUpdate() {
+    const m = S.modal; if (!m || m.type !== 'rvQuick') return;
+    const box = $('#rvq-list'); if (box) box.innerHTML = rvQuickListHTML(m);
+    rvQuickCountsUpdate(m);
+  }
+  function rvQuickModalHTML(m) {
+    const total = (m.items || []).length;
+    const M = rvQuickSelectedCount(m);
+    const recCats = [];
+    for (const it of (m.items || [])) if (!recCats.some(c => c.id === it.rec.id)) recCats.push(it.rec);
+    const catF = m.catF || '';
+    const opts = `<option value="">전체 추천 카테고리</option>` + recCats.map(c => {
+      const n = m.items.filter(it => it.rec.id === c.id).length;
+      return `<option value="${esc(c.id)}" ${catF === c.id ? 'selected' : ''}>${esc((c.icon ? c.icon + ' ' : '') + c.name)} (${n})</option>`;
+    }).join('');
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal rvq-modal" role="dialog" aria-modal="true" aria-label="추천 일괄 정리 미리보기">
+        <div class="modal-head">
+          <h3 class="modal-title">추천 일괄 정리</h3>
+          <span class="mini-badge rvq-head-n">총 ${total}건</span>
+          <button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button>
+        </div>
+        <div class="rvq-top">
+          <div class="rvq-summary">
+            <span class="rvq-stats">총 <b class="num">${total}</b>건 · 선택됨 <b class="num" id="rvq-sel-count">${M}</b>건</span>
+            <span class="rvq-selbtns">
+              <button type="button" class="btn btn-sm btn-select-all" data-act="rvq-sel-all">전체 선택</button>
+              <button type="button" class="btn btn-sm" data-act="rvq-sel-none">전체 해제</button>
+            </span>
+          </div>
+          <div class="rvq-filters">
+            <input class="input" id="rvq-q" data-input="rvq-q" value="${esc(m.q || '')}" placeholder="가맹점 검색" autocomplete="off" aria-label="가맹점 검색">
+            <select class="select" id="rvq-catf" data-change="rvq-catf" aria-label="추천 카테고리 필터">${opts}</select>
+          </div>
+          ${m.invalidCount ? `<p class="hint rvq-invalid">계좌·금액이 비어 있는 ${m.invalidCount}건은 건너뛰어요. 카드에서 먼저 선택해 주세요.</p>` : ''}
+        </div>
+        <div class="rvq-list" id="rvq-list">${rvQuickListHTML(m)}</div>
+        <div class="rvq-foot">
+          <label class="check rvq-auto-rule"><input type="checkbox" id="rvq-auto-rule" data-change="rvq-auto-rule" ${S.reviewAutoRule ? 'checked' : ''}> 규칙 자동 학습</label>
+          <div class="rvq-foot-btns">
+            <button type="button" class="btn btn-sm" data-act="modal-close">취소</button>
+            <button type="button" class="btn btn-sm btn-primary rvq-apply" id="rvq-apply" data-act="rvq-apply" ${M ? '' : 'disabled'}>선택한 ${M}건 정리 적용</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+  async function applyReviewQuickModal() {
+    const m = S.modal;
+    if (!m || m.type !== 'rvQuick' || m.busy) return;
+    const items = m.items || [];
+    const targets = items.filter(it => m.sel[it.id] && m.catPick[it.id] && S.cats.some(c => c.id === m.catPick[it.id]));
+    const invalid = m.invalidCount || 0;
+    const excluded = Math.max(0, items.length - targets.length) + invalid;
+    if (!targets.length) { toast('정리할 거래를 선택해 주세요', true); return; }
+    m.busy = true;
+    const btn = $('#rvq-apply');
+    if (btn) { btn.disabled = true; btn.textContent = `처리 중 (0/${targets.length})...`; }
+    const cancelBtn = document.querySelector('#modal-root .rvq-foot [data-act="modal-close"]');
+    if (cancelBtn) cancelBtn.disabled = true;
+    const autoRule = !!S.reviewAutoRule;
+    let ok = 0, fail = 0, k = 0;
+    const ruleTargets = new Map();
+    const doneIds = new Set();
     try {
-      for (const m of list) {
-        const t = m.t;
+      for (const it of targets) {
+        const t = it.t; const catId = m.catPick[it.id];
         try {
-          const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: m.cat.id, needs_review: false } });
+          const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: catId, needs_review: false } });
           if (r && r.ok !== false) {
-            t.category_id = m.cat.id; t.needs_review = false;
-            S.review = S.review.filter(x => x.id !== t.id);
-            ok++;
-            if (S.reviewAutoRule && t.merchant) ruleTargets.set(t.merchant, m.cat.id);
+            t.category_id = catId; t.needs_review = false;
+            doneIds.add(String(t.id)); ok++;
+            const mer = String(t.merchant || '').trim();
+            if (autoRule && mer) ruleTargets.set(mer, catId);
           } else fail++;
         } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+        k++;
+        if (btn) btn.textContent = `처리 중 (${k}/${targets.length})...`;
       }
-      for (const [mer, cid] of ruleTargets) {
-        try { await learnMerchantRule(mer, cid); } catch (e) { if (e instanceof AuthError) throw e; }
+      if (autoRule) {
+        for (const [mer, cid] of ruleTargets) {
+          try { await learnMerchantRule(mer, cid); } catch (e) { if (e instanceof AuthError) throw e; }
+        }
       }
-    } finally { S.rvQuickBusy = false; }
+    } finally { m.busy = false; }
+    if (doneIds.size) S.review = (S.review || []).filter(x => !doneIds.has(String(x.id)));
+    S.modal = null; renderModal();
     try { await loadAll(); } catch (e) { handleErr(e); }
-    const base = fail ? `${ok}건을 추천 카테고리로 정리 · ${fail}건 실패` : `${ok}건을 추천 카테고리로 한 번에 정리했어요`;
-    toast(skipped ? `${base} · ${skipped}건 건너뜀` : base, fail > 0);
+    let msg = `정리 ${ok}건 · 제외/건너뜀 ${excluded}건`;
+    if (fail) msg += ` · ${fail}건 실패`;
+    toast(msg, fail > 0);
     render();
   }
   function reviewToolbarHTML() {
@@ -3113,6 +3321,7 @@
     else if (m.type === 'annual') html = annualModalHTML();
     else if (m.type === 'exit') html = exitModalHTML();
     else if (m.type === 'similar') html = similarModalHTML(m);
+    else if (m.type === 'rvQuick') html = rvQuickModalHTML(m);
     else if (m.type === 'exclude') html = excludeModalHTML(m);
     else if (m.type === 'rvTrash') html = rvTrashModalHTML();
     root.innerHTML = html;
@@ -3584,6 +3793,20 @@
       case 'rev-quick-cat': await quickClassifyReview(el.dataset.id, el.dataset.cat); break;
       case 'rev-quick-cancel': await quickCancelReview(el.dataset.id); break;
       case 'rv-quick-all': await quickClassifyAllReview(); break;
+      case 'rvq-apply': await applyReviewQuickModal(); break;
+      case 'rvq-sel-all': case 'rvq-sel-none': {
+        const m = S.modal;
+        if (m && m.type === 'rvQuick' && !m.busy) {
+          const on = act === 'rvq-sel-all';
+          for (const it of rvQuickFiltered(m)) { if (on) m.sel[it.id] = true; else delete m.sel[it.id]; }
+          rvQuickModalUpdate();
+        }
+        break;
+      }
+      case 'rvq-raw': {
+        el.classList.toggle('open');
+        break;
+      }
       case 'mg-toggle': {
         const k = el.dataset.key;
         if (S.mExpand[k]) delete S.mExpand[k]; else S.mExpand[k] = true;
@@ -3726,33 +3949,57 @@
         closeModal(); render(); toast('이 브랜드는 다시 알리지 않을게요');
         break;
       }
+      case 'similar-cat-pick': {
+        const m = S.modal;
+        if (!m || m.type !== 'similar') break;
+        const catId = el.dataset.cat || '';
+        if (!catId || !S.cats.some(c => c.id === catId)) break;
+        m.catId = catId; m.catInit = true;
+        const sel = $('#similar-cat');
+        if (sel) sel.value = catId;
+        syncSimilarModalControls();
+        break;
+      }
       case 'similar-unify': {
         const m = S.modal;
         if (!m || m.type !== 'similar' || S.similarBusy) break;
         const g = similarGroupFor(m.brand, m.scope);
-        const cat = g ? (g.targetCat || suggestCategory(m.brand)) : null;
-        if (!g || !cat) { closeModal(); break; }
+        if (!g) { closeModal(); break; }
+        const repName = similarRepValue(m, g);
+        const catId = similarCatValue(m);
+        const cat = catId ? S.cats.find(c => c.id === catId) : null;
         const addRule = !!($('#similar-add-rule') && $('#similar-add-rule').checked);
+        const targets = g.items.filter(t => String(t.merchant || '').trim() !== repName || (cat && (t.category_id || '') !== cat.id));
+        if (!targets.length) { closeModal(); break; }
+        const origNames = Array.from(new Set([repName].concat(g.variants.map(v => v.name || '').map(x => String(x).trim()).filter(Boolean))));
         S.similarBusy = true;
         let ok = 0, fail = 0;
         try {
-          for (const t of g.items) {
-            if ((t.category_id || '') === cat.id) continue;
+          for (const t of targets) {
+            const patch = { merchant: repName };
+            if (cat) { patch.category_id = cat.id; patch.needs_review = false; }
             try {
-              const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: cat.id, needs_review: false } });
-              if (r && r.ok) { t.category_id = cat.id; t.needs_review = false; ok++; } else fail++;
+              const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: patch });
+              if (r && r.ok !== false) {
+                t.merchant = repName;
+                if (cat) { t.category_id = cat.id; t.needs_review = false; }
+                ok++;
+              } else fail++;
             } catch (e) { if (e instanceof AuthError) throw e; fail++; }
           }
-          if (addRule) {
-            for (const v of g.variants) {
-              try { await rpc('ledger_rule_save', { p_token: S.token, p_merchant: v.name, p_category_id: cat.id }); }
-              catch (e) { if (e instanceof AuthError) throw e; }
+          if (addRule && cat) {
+            for (const mer of origNames) {
+              try { await learnMerchantRule(mer, cat.id); } catch (e) { if (e instanceof AuthError) throw e; }
             }
           }
         } finally { S.similarBusy = false; }
         closeModal();
         try { await loadAll(); } catch (e) { handleErr(e); }
-        toast(fail ? `${ok}건을 '${cat.name}'으로 통일 · ${fail}건 실패` : `${ok}건을 '${cat.name}'으로 통일했어요`, fail > 0);
+        let msg = cat
+          ? `${ok}건 이름을 ${josaRo(`'${repName}'`)} 통일하고 ${josaRo(`'${cat.name}'`)} 분류했어요`
+          : `${ok}건 이름을 ${josaRo(`'${repName}'`)} 통일했어요`;
+        if (fail) msg += ` · ${fail}건 실패`;
+        toast(msg, fail > 0);
         render();
         break;
       }
@@ -3890,6 +4137,9 @@
             render();
             const sel = $('#bulk-cat');
             if (sel) sel.value = cat.id;
+          } else if (ctx === 'similar') {
+            if (S.modal && S.modal.type === 'similar') { S.modal.catId = cat.id; S.modal.catInit = true; renderModal(); }
+            else render();
           } else {
             render();
           }
@@ -4342,7 +4592,7 @@
     const el = ev.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act;
-    if (act === 'modal-backdrop') { if (ev.target === el) closeModal(); return; }
+    if (act === 'modal-backdrop') { if (ev.target === el && !(S.modal && S.modal.busy)) closeModal(); return; }
     try { await handleAct(act, el); }
     catch (e) { handleErr(e); }
   });
@@ -4374,6 +4624,32 @@
       }
       return;
     }
+    const rvqCb = ev.target.closest && ev.target.closest('[data-rvq-check]');
+    if (rvqCb) {
+      const m = S.modal;
+      if (m && m.type === 'rvQuick') {
+        const id = rvqCb.dataset.rvqCheck;
+        if (rvqCb.checked) m.sel[id] = true; else delete m.sel[id];
+        const row = rvqCb.closest('.rvq-row'); if (row) { row.classList.toggle('off', !rvqCb.checked); row.classList.toggle('skip', rvqCb.checked && !(m.catPick[id] || '')); }
+        rvQuickCountsUpdate(m);
+      }
+      return;
+    }
+    const qCatCb = ev.target.closest && ev.target.closest('[data-rvq-cat]');
+    if (qCatCb) {
+      const m = S.modal;
+      if (m && m.type === 'rvQuick') {
+        const id = qCatCb.dataset.rvqCat;
+        m.catPick[id] = qCatCb.value || '';
+        const row = qCatCb.closest('.rvq-row'); if (row) {
+          row.classList.toggle('changed', !!qCatCb.value && qCatCb.value !== row.dataset.rec);
+          const cb = row.querySelector('[data-rvq-check]');
+          row.classList.toggle('skip', qCatCb.value === '' && !!(cb && cb.checked));
+        }
+        rvQuickCountsUpdate(m);
+      }
+      return;
+    }
     const el = ev.target.closest('[data-change]');
     if (!el) return;
     const k = el.dataset.change;
@@ -4384,6 +4660,14 @@
       else if (k === 'f-cancel') { S.filters.cancel = el.value; render(); }
       else if (k === 'f-excluded') { S.filters.excluded = !!el.checked; render(); }
       else if (k === 'rv-auto-rule') { S.reviewAutoRule = !!el.checked; saveReviewAutoRule(); toast(S.reviewAutoRule ? '규칙 자동 학습을 켰어요' : '규칙 자동 학습을 껐어요'); }
+      else if (k === 'rvq-auto-rule') {
+        S.reviewAutoRule = !!el.checked; saveReviewAutoRule();
+        const tb = $('#rv-auto-rule'); if (tb) tb.checked = S.reviewAutoRule;
+      }
+      else if (k === 'rvq-catf') { if (S.modal && S.modal.type === 'rvQuick') { S.modal.catF = el.value || ''; rvQuickModalUpdate(); } }
+      else if (k === 'similar-cat') {
+        if (S.modal && S.modal.type === 'similar') { S.modal.catId = el.value || ''; S.modal.catInit = true; syncSimilarModalControls(); }
+      }
       else if (k === 'tx-type') { syncTxFields(); }
       else if (k === 'acc-kind') { syncAccFields(); }
       else if (k === 'import-file') { const f = el.files && el.files[0]; if (f) await handleImportFile(f); }
@@ -4427,11 +4711,15 @@
     if (el.dataset.input === 'f-q') {
       S.filters.q = el.value;
       const box = $('#tx-results'); if (box) box.innerHTML = txResultsHTML();
+    } else if (el.dataset.input === 'similar-rep-name') {
+      if (S.modal && S.modal.type === 'similar') { S.modal.repName = el.value; syncSimilarModalControls(); }
+    } else if (el.dataset.input === 'rvq-q') {
+      if (S.modal && S.modal.type === 'rvQuick') { S.modal.q = el.value; rvQuickModalUpdate(); }
     }
   });
 
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape' && S.modal) closeModal();
+    if (ev.key === 'Escape' && S.modal && !S.modal.busy) closeModal();
   });
 
   /* ═══════════════ import (명세서) ═══════════════ */
