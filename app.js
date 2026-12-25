@@ -347,6 +347,7 @@
     trend: null, prefs: loadPrefs(), offline: false,
     tplFromList: false, installForce: false,
     txView: 'list', mExpand: {}, cancelFixBusy: false, calDay: null,
+    txFiltersOpen: false, txMoreOpen: false, dupHidden: loadDupHidden(),
     reviewAutoRule: loadReviewAutoRule(), rvQuickBusy: false,
     rvView: loadRvView(), rvGroupOpen: {}, rvGroupSel: {}, rvBusy: false,
     rvIgnore: loadReviewIgnore(), rvIgnoreSync: { available: null, state: 'idle', lastAt: '', busy: false },
@@ -1853,7 +1854,7 @@
     const y = Number(nowMonthKST().slice(0, 4));
     return `<section class="card annual-entry" id="annual-entry">
       <div class="card-head"><h3 class="card-title">📊 연간 결산 리포트</h3><button class="card-more" data-act="annual-open" data-year="${y}">${y}년 결산 보기 →</button></div>
-      <p class="hint">1월~12월 총수입·총지출·저축률·월평균과 월별 막대, 카테고리·자주 간 가맹점·가장 큰 지출 TOP 5를 한눈에 볼 수 있어요.</p>
+      <p class="hint annual-hint">총수입·총지출·저축률·월별 막대·TOP 5</p>
     </section>`;
   }
 
@@ -1914,6 +1915,7 @@
   /* ═══════════════ dashboard ═══════════════ */
   function dashboardHTML() {
     const st = computeStats();
+    const net = st.income - st.expense;
     const recent = S.tx.filter(t => !isTxCanceled(t)).slice(0, 6);
     const maxWeek = Math.max(1, ...st.weekAmts);
     const maxDay = Math.max(1, ...st.dayAmts);
@@ -1929,11 +1931,11 @@
     <section class="hero-card">
       <div class="hero-label">예상 잔액</div>
       <div class="hero-value num">${won(st.expectedBalance)}</div>
-      <div class="hero-sub">전월 잔액 ${won(st.prevBalance)} + 수입 ${won(st.income)} − 지출 ${won(st.expense)}</div>
-      <div class="hero-row">
-        <div>이번 달 지출<b class="num">${won(st.expense)}</b></div>
-        <div>이번 달 수입<b class="num">${won(st.income)}</b></div>
-        <div>할부 남은 금액<b class="num">${won(st.instRemaining)}</b></div>
+      <div class="hero-sub">전월 ${won(st.prevBalance)} + 수입 ${won(st.income)} − 지출 ${won(st.expense)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat"><span>이번 달 지출</span><b class="num">${won(st.expense)}</b></div>
+        <div class="hero-stat"><span>이번 달 수입</span><b class="num">${won(st.income)}</b></div>
+        <div class="hero-stat"><span>이번 달 순잔액</span><b class="num">${net >= 0 ? '+' : '−'}${won(Math.abs(net))}</b></div>
       </div>
     </section>
     ${LedgerV20.usableCardHTML(st)}
@@ -1941,11 +1943,9 @@
     ${catBudgetCardHTML(st)}
     ${annualEntryHTML()}
 
-    <div class="metric-grid">
-      <div class="metric"><div class="m-label">💳 이번 달 지출</div><div class="m-value num">${won(st.expense)}</div><div class="m-sub">취소 거래 제외</div></div>
-      <div class="metric accent"><div class="m-label">💰 이번 달 수입</div><div class="m-value num">${won(st.income)}</div><div class="m-sub">${st.incomeCount}건</div></div>
+    <div class="metric-grid v23-metric-4">
       <div class="metric"><div class="m-label">🗓 전월 잔액</div><div class="m-value num">${won(st.prevBalance)}</div><div class="m-sub">은행·현금 기준</div></div>
-      <div class="metric"><div class="m-label">🔒 비가용자금 총액</div><div class="m-value num">${won(st.nonAvailable)}</div><div class="m-sub">묶인 돈·예약금 등</div></div>
+      <div class="metric"><div class="m-label">🔒 비가용자금</div><div class="m-value num">${won(st.nonAvailable)}</div><div class="m-sub">묶인 돈·예약금</div></div>
       <div class="metric warn"><div class="m-label">🏦 대출금 잔액</div><div class="m-value num">${won(st.loanBalance)}</div><div class="m-sub">${st.loanCount}건</div></div>
       <div class="metric"><div class="m-label">📉 이자 상환액</div><div class="m-value num">${won(st.interestPayment)}</div><div class="m-sub">월 기준</div></div>
     </div>
@@ -2269,10 +2269,187 @@
     if (!groups.length) return '';
     return `<div class="similar-list" id="similar-list-${scope}">${groups.slice(0, 2).map(g => `<button type="button" class="similar-btn" data-act="similar-open" data-brand="${esc(g.brand)}" data-scope="${scope}">
       <span class="similar-ico">🔎</span>
-      <span class="similar-txt"><b>"${esc(g.brand)}" 비슷한 결제처 ${g.count}곳 발견</b> · 같은 곳인가요?</span>
+      <span class="similar-txt"><b>"${esc(g.brand)}" 비슷한 결제처 ${g.count}곳 발견</b><span class="similar-q"> · 같은 곳인가요?</span></span>
       <span class="similar-go">확인 ›</span>
     </button>`).join('')}</div>`;
   }
+  /* ═══════════════ 중복 거래 자동 감지·정리 (v23) ═══════════════
+     같은 날짜(KST)·유형·절대 금액·정규화 가맹점명이 같은 거래가 2건 이상(취소 제외)이면 묶는다.
+     출처(알림/엑셀/직접)가 섞인 묶음을 먼저 보여준다. */
+  function loadDupHidden() {
+    try { const a = JSON.parse(localStorage.getItem('ledger.dupHidden.v1') || '[]'); return Array.isArray(a) ? a.map(String) : []; }
+    catch (e) { return []; }
+  }
+  function saveDupHidden() {
+    try { localStorage.setItem('ledger.dupHidden.v1', JSON.stringify(S.dupHidden || [])); } catch (e) { }
+  }
+  function dupNormMerchant(name) {
+    const b = normalizeMerchantBrand(name);
+    return String(b || name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  }
+  function dupSourceKey(t) {
+    const s = String((t && t.source) || '').toLowerCase();
+    if (s === 'import' || s === 'excel' || s === 'csv') return 'import';
+    if (s === 'manual' || s === '') return 'manual';
+    return 'notify';
+  }
+  function dupSourceLabel(t) {
+    const k = dupSourceKey(t);
+    return k === 'import' ? '엑셀' : k === 'manual' ? '직접' : '알림';
+  }
+  function dupGroupKey(t) {
+    return [dateKey(t.occurred_at), t.type, Math.abs(Math.round(num(t.amount))), dupNormMerchant(t.merchant)].join('|');
+  }
+  function detectDuplicates(list) {
+    const by = new Map();
+    for (const t of (list || [])) {
+      if (!t || t.id == null) continue;
+      if (isTxCanceled(t)) continue;
+      if (t.type !== 'expense' && t.type !== 'income') continue;
+      if (!(Math.abs(num(t.amount)) > 0)) continue;
+      const brand = dupNormMerchant(t.merchant);
+      if (!brand) continue;
+      const key = dupGroupKey(t);
+      let g = by.get(key);
+      if (!g) { g = { key, date: dateKey(t.occurred_at), type: t.type, amount: Math.abs(Math.round(num(t.amount))), brand, items: [] }; by.set(key, g); }
+      g.items.push(t);
+    }
+    const hidden = S.dupHidden || [];
+    const out = [];
+    for (const g of by.values()) {
+      if (g.items.length < 2) continue;
+      if (hidden.includes(g.key)) continue;
+      g.items.sort((a, b) => String(a.occurred_at || '').localeCompare(String(b.occurred_at || '')) || String(a.id).localeCompare(String(b.id)));
+      const srcs = new Set(g.items.map(dupSourceKey));
+      g.mixedSource = srcs.size > 1;
+      g.merchant = String(g.items[0].merchant || '').trim() || '(가맹점 없음)';
+      out.push(g);
+    }
+    return out.sort((a, b) => (Number(b.mixedSource) - Number(a.mixedSource)) || (b.items.length - a.items.length) || b.date.localeCompare(a.date));
+  }
+  function dupBannerHTML(list, scope) {
+    const groups = detectDuplicates(list);
+    if (!groups.length) return '';
+    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    return `<div class="dup-list" id="dup-list-${scope}"><button type="button" class="dup-btn" data-act="dup-open" data-scope="${scope}">
+      <span class="dup-ico">🧩</span>
+      <span class="dup-txt"><b>중복 의심 ${groups.length}묶음 발견</b> · ${total}건</span>
+      <span class="dup-go">정리 ›</span>
+    </button></div>`;
+  }
+  function dupKeeperScore(t) {
+    return (t.category_id ? 2 : 0) + (t.account_id ? 1 : 0) + (t.memo ? 0.5 : 0);
+  }
+  function dupDefaultKeeper(g) {
+    return g.items.slice().sort((a, b) => {
+      const d = dupKeeperScore(b) - dupKeeperScore(a);
+      if (d) return d;
+      const sa = dupSourceKey(a) === 'notify' ? 1 : 0, sb = dupSourceKey(b) === 'notify' ? 1 : 0;
+      if (sa !== sb) return sa - sb; // 동률이면 엑셀·직접을 먼저 남긴다
+      return String(a.occurred_at || '').localeCompare(String(b.occurred_at || '')) || String(a.id).localeCompare(String(b.id));
+    })[0];
+  }
+  function dupModalInit(m) {
+    m.keep = m.keep || {}; m.del = m.del || {};
+    const list = m.scope === 'review' ? rvVisible() : S.tx;
+    const groups = detectDuplicates(list);
+    m.groups = groups;
+    for (const g of groups) {
+      if (!m.keep[g.key] || !g.items.some(t => String(t.id) === String(m.keep[g.key]))) {
+        m.keep[g.key] = String(dupDefaultKeeper(g).id);
+      }
+      const cur = m.del[g.key];
+      if (!cur) {
+        const d = {};
+        for (const t of g.items) { const id = String(t.id); if (id !== m.keep[g.key]) d[id] = true; }
+        m.del[g.key] = d;
+      } else {
+        delete cur[m.keep[g.key]];
+        for (const t of g.items) { const id = String(t.id); if (id !== m.keep[g.key] && cur[id] === undefined) cur[id] = true; }
+      }
+    }
+  }
+  function dupDelCount(m) {
+    let n = 0;
+    for (const g of (m.groups || [])) for (const t of g.items) {
+      const id = String(t.id);
+      if (id !== String(m.keep[g.key]) && m.del[g.key] && m.del[g.key][id]) n++;
+    }
+    return n;
+  }
+  function syncDupGroupDom(m, key) {
+    const grp = $$('#modal-root .dup-group').find(el => el.dataset.dupGroup === key);
+    if (!grp) return;
+    const keepId = String(m.keep[key] || '');
+    grp.querySelectorAll('.dup-item').forEach(it => {
+      const id = String(it.dataset.dupItem);
+      const isKeep = id === keepId;
+      const isDel = !isKeep && !!(m.del[key] && m.del[key][id]);
+      const cb = it.querySelector('[data-dup-del]');
+      const rd = it.querySelector('[data-dup-keep]');
+      it.classList.toggle('keep', isKeep);
+      it.classList.toggle('will-del', isDel);
+      if (cb) { cb.disabled = isKeep; cb.checked = isDel; }
+      if (rd) rd.checked = isKeep;
+    });
+    const total = dupDelCount(m);
+    const cnt = $('#dup-del-count'); if (cnt) cnt.textContent = String(total);
+    const btn = $('#dup-apply-btn');
+    if (btn) { btn.disabled = !total || !!m.busy; btn.textContent = m.busy ? '삭제하는 중…' : `선택한 중복 ${total}건 삭제`; }
+  }
+  function dupModalHTML(m) {
+    if (!m.groups) dupModalInit(m);
+    const groups = m.groups || [];
+    const am = accMap(), cm = catMap();
+    if (!groups.length) {
+      return `<div class="modal-backdrop" data-act="modal-backdrop"><div class="modal dup-modal" role="dialog" aria-modal="true" aria-label="중복 거래 정리">
+        <div class="modal-head"><h3 class="modal-title">중복 거래 정리</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="modal-body"><div class="empty" style="padding:26px 10px">중복 의심 거래가 없어요.</div></div>
+      </div></div>`;
+    }
+    const k = dupDelCount(m);
+    const body = groups.map(g => {
+      const keepId = String(m.keep[g.key]);
+      const items = g.items.map(t => {
+        const id = String(t.id);
+        const isKeep = id === keepId;
+        const isDel = !isKeep && !!(m.del[g.key] && m.del[g.key][id]);
+        const c = cm[t.category_id], a = am[t.account_id];
+        const src = dupSourceKey(t);
+        const memo = t.memo || t.raw_text || '';
+        return `<div class="dup-item ${isKeep ? 'keep' : ''} ${isDel ? 'will-del' : ''}" data-dup-item="${esc(id)}">
+          <label class="dup-pick"><input type="radio" name="dup-keep-${esc(g.key)}" data-dup-keep="${esc(g.key)}" data-dup-id="${esc(id)}" ${isKeep ? 'checked' : ''}><span>남김</span></label>
+          <div class="dup-item-main">
+            <div class="dup-item-top"><b class="dup-mer">${esc(t.merchant || '(가맹점 없음)')}</b><span class="mini-badge dup-src ${src}">${dupSourceLabel(t)}</span></div>
+            <div class="dup-item-meta">${timeKST(t.occurred_at)} · ${esc(c ? (c.icon ? c.icon + ' ' : '') + c.name : '미분류')} · ${esc(a ? a.name : '계좌 없음')}</div>
+            ${memo ? `<div class="dup-item-memo">${esc(memo)}</div>` : ''}
+          </div>
+          <label class="dup-del"><input type="checkbox" data-dup-del="${esc(g.key)}" data-dup-id="${esc(id)}" ${isDel ? 'checked' : ''} ${isKeep ? 'disabled' : ''}><span>삭제</span></label>
+        </div>`;
+      }).join('');
+      return `<section class="dup-group" data-dup-group="${esc(g.key)}">
+        <div class="dup-g-head">
+          <div class="dup-g-title"><b>${esc(g.merchant)}</b><span class="mini-badge">${TYPE_LABEL[g.type] || g.type}</span>${g.mixedSource ? '<span class="mini-badge review">출처 다름</span>' : ''}</div>
+          <div class="dup-g-amt num">${won(g.amount)}</div>
+        </div>
+        <div class="dup-g-sub">${niceDate(g.date)} · ${g.items.length}건 중 1건 남기기</div>
+        <div class="dup-items">${items}</div>
+        <div class="dup-g-foot"><button type="button" class="btn btn-sm btn-ghost dup-hide-btn" data-act="dup-hide" data-key="${esc(g.key)}">이 묶음은 중복 아님(숨기기)</button></div>
+      </section>`;
+    }).join('');
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal dup-modal" role="dialog" aria-modal="true" aria-label="중복 거래 정리">
+        <div class="modal-head"><h3 class="modal-title">중복 거래 정리</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${m.busy ? 'disabled' : ''}>✕</button></div>
+        <div class="dup-sub">같은 날·금액·가맹점 거래 ${groups.length}묶음이에요. 남길 거래 1건을 고르고 나머지를 삭제해요.</div>
+        <div class="modal-body dup-body">${body}</div>
+        <div class="dup-foot">
+          <span class="dup-foot-info">삭제 선택 <b id="dup-del-count" class="num">${k}</b>건</span>
+          <button type="button" class="btn btn-primary dup-apply-btn" data-act="dup-apply" id="dup-apply-btn" ${(k && !m.busy) ? '' : 'disabled'}>${m.busy ? '삭제하는 중…' : `선택한 중복 ${k}건 삭제`}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
   // 한국어 조사 '로/으로' — 받침 있는 말은 '으로', 없으면 '로'
   function josaRo(word) {
     const s = String(word || '');
@@ -2866,11 +3043,20 @@
     toast(msg, fail > 0);
     render();
   }
-  function reviewToolbarHTML() {
-    const n = reviewBulkTargets().length;
-    return `<div class="review-toolbar" id="review-toolbar">
-      <label class="check review-auto-rule" title="카테고리를 지정하면 같은 가맹점 자동 분류 규칙도 함께 저장해요"><input type="checkbox" id="rv-auto-rule" data-change="rv-auto-rule" ${S.reviewAutoRule ? 'checked' : ''}> 규칙 자동 학습</label>
-      <button type="button" class="btn btn-sm btn-primary rv-quick-all" data-act="rv-quick-all" ${(n && !S.rvQuickBusy) ? '' : 'disabled'}>${S.rvQuickBusy ? '정리하는 중…' : `추천 있는 건 일괄 정리 (${n}건)`}</button>
+  /* 확인함 보조 관리 — 규칙 자동 학습·보조 버튼을 한 줄에 자연스럽게 감싸는 칩 줄로 (v23 디자인 다이어트) */
+  function reviewToolbarHTML(n) {
+    const cnt = n == null ? rvVisible().length : n;
+    const trashN = (S.rvIgnore.items || []).length;
+    const patN = (S.rvIgnore.patterns || []).length;
+    return `<div class="rv-toolbar" id="review-toolbar">
+      <div class="rv-manage">
+        ${cnt ? `<label class="check review-auto-rule rv-chip rv-auto-chip" title="카테고리를 지정하면 같은 가맹점 자동 분류 규칙도 함께 저장해요"><input type="checkbox" id="rv-auto-rule" data-change="rv-auto-rule" ${S.reviewAutoRule ? 'checked' : ''}><span>규칙 자동 학습</span></label>` : ''}
+        <button type="button" class="btn btn-sm rv-chip rv-add-btn" data-act="open-tx-add">+ 직접 추가</button>
+        ${cnt ? `<button type="button" class="btn btn-sm rv-chip rv-bulk-btn ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
+        <button type="button" class="btn btn-sm rv-chip rv-trash-btn" data-act="rv-trash-open">복구함 (${trashN})</button>
+        <button type="button" class="btn btn-sm rv-chip rv-rules-btn" data-act="rv-rules-open">수집 제외 규칙 (${patN}개)</button>
+        ${S.rvBulkMode && cnt ? `<button type="button" class="btn btn-sm btn-select-all rv-span2" data-act="rv-bulk-select-all">${bulkSelectAllLabel('rv')}</button>` : ''}
+      </div>
     </div>`;
   }
 
@@ -2961,9 +3147,9 @@
   function cancelFixBannerHTML() {
     const pending = S.tx.filter(t => !t.canceled && isTxCanceled(t)); // 메모엔 취소일이 있는데 DB엔 아직 미취소
     if (!pending.length) return '';
-    return `<div class="cancel-fix-banner" id="cancel-fix-banner" role="status">
-      <button class="btn btn-primary cfb-btn" data-act="cancel-fix-run" ${S.cancelFixBusy ? 'disabled' : ''}>${S.cancelFixBusy ? 'DB에 반영하는 중…' : `취소일 메모 ${pending.length}건 발견 · DB에 취소 반영`}</button>
-      <span class="cfb-sub">메모에 취소일이 있는데 DB에는 취소로 저장되지 않았어요. 지금 집계에는 이미 취소로 빠져 있어요.</span>
+    return `<div class="cancel-fix-banner slim" id="cancel-fix-banner" role="status">
+      <span class="cfb-txt"><b>취소일 메모 ${pending.length}건 발견</b><span class="cfb-sub"> · DB엔 미취소</span></span>
+      <button class="btn btn-primary btn-sm cfb-btn" data-act="cancel-fix-run" ${S.cancelFixBusy ? 'disabled' : ''}>${S.cancelFixBusy ? '반영 중…' : 'DB에 취소 반영'}</button>
     </div>`;
   }
 
@@ -2973,23 +3159,34 @@
     const monthIncome = sum(activeAll.filter(t => t.type === 'income').map(t => t.amount));
     const live = S.accounts.filter(a => !a.archived);
     const f = S.filters;
+    const view = S.txView || 'list';
+    const fActive = (f.type !== 'all' ? 1 : 0) + (f.account !== 'all' ? 1 : 0) + (f.cat !== 'all' ? 1 : 0) + (String(f.q || '').trim() ? 1 : 0) + (f.excluded ? 1 : 0) + ((f.cancel || 'all') !== 'all' ? 1 : 0) + ((f.sort || 'new') !== 'new' ? 1 : 0);
     return `
-    <div class="page-head">
+    <div class="page-head tx-head">
       <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}</div></div>
-      <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-sm" data-act="csv-open">📤 CSV 내보내기</button><button class="btn btn-sm" data-act="tpl-list">🔁 고정 템플릿</button><button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래 추가</button></div>
+      <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래</button></div>
     </div>
     ${cancelFixBannerHTML()}
     ${similarBannerHTML(S.tx, 'tx')}
+    ${dupBannerHTML(S.tx, 'tx')}
     <div class="tx-tools">
       <div class="seg tx-view-switch" role="tablist" aria-label="거래 보기 방식">
-        <button class="${(S.txView || 'list') === 'list' ? 'on' : ''}" data-act="tx-view" data-val="list" role="tab" aria-selected="${(S.txView || 'list') === 'list'}">목록 보기</button>
-        <button class="${S.txView === 'merchant' ? 'on' : ''}" data-act="tx-view" data-val="merchant" role="tab" aria-selected="${S.txView === 'merchant'}">결제처별 모아보기</button>
-        <button class="${S.txView === 'calendar' ? 'on' : ''}" data-act="tx-view" data-val="calendar" role="tab" aria-selected="${S.txView === 'calendar'}">달력 보기</button>
+        <button class="${view === 'list' ? 'on' : ''}" data-act="tx-view" data-val="list" role="tab" aria-selected="${view === 'list'}" title="목록 보기">목록</button>
+        <button class="${view === 'merchant' ? 'on' : ''}" data-act="tx-view" data-val="merchant" role="tab" aria-selected="${view === 'merchant'}" title="결제처별 모아보기">모아보기</button>
+        <button class="${view === 'calendar' ? 'on' : ''}" data-act="tx-view" data-val="calendar" role="tab" aria-selected="${view === 'calendar'}" title="달력 보기">달력</button>
       </div>
+    </div>
+    <div class="tx-actions">
       <button class="btn btn-sm ${S.bulkMode ? 'btn-primary' : ''}" data-act="tx-bulk-toggle">${S.bulkMode ? '선택 관리 종료' : '선택 관리'}</button>
       ${S.bulkMode ? `<button class="btn btn-sm btn-select-all" data-act="tx-bulk-select-all">${bulkSelectAllLabel('tx')}</button>` : ''}
+      <button class="btn btn-sm tx-filter-toggle ${S.txFiltersOpen ? 'on' : ''} ${fActive ? 'has-filter' : ''}" data-act="tx-filters-toggle" aria-expanded="${S.txFiltersOpen ? 'true' : 'false'}" aria-controls="tx-filters">필터${fActive ? `<span class="filter-dot num">${fActive}</span>` : ''} <span class="caret" aria-hidden="true">${S.txFiltersOpen ? '▴' : '▾'}</span></button>
+      <button class="btn btn-sm btn-ghost tx-more-toggle ${S.txMoreOpen ? 'on' : ''}" data-act="tx-more-toggle" aria-expanded="${S.txMoreOpen ? 'true' : 'false'}">더보기 <span class="caret" aria-hidden="true">${S.txMoreOpen ? '▴' : '▾'}</span></button>
+      ${S.txMoreOpen ? `<div class="tx-more" id="tx-more">
+        <button class="btn btn-sm" data-act="csv-open">📤 CSV 내보내기</button>
+        <button class="btn btn-sm" data-act="tpl-list">🔁 고정 템플릿</button>
+      </div>` : ''}
     </div>
-    <div class="filters">
+    ${S.txFiltersOpen ? `<div class="filters" id="tx-filters">
       <div class="seg">
         ${['all', 'expense', 'income', 'transfer'].map(v => `<button class="${f.type === v ? 'on' : ''}" data-act="set-filter" data-key="type" data-val="${v}">${v === 'all' ? '전체' : TYPE_LABEL[v]}</button>`).join('')}
       </div>
@@ -3013,7 +3210,7 @@
       <input class="input" id="tx-search" data-input="f-q" placeholder="가맹점·메모 검색" value="${esc(f.q)}">
       <label class="check filter-check"><input type="checkbox" data-change="f-excluded" ${f.excluded ? 'checked' : ''}> 실적 제외만</label>
       <button class="btn btn-sm" data-act="tx-filter-reset">↺ 필터 초기화</button>
-    </div>
+    </div>` : ''}
     <div class="v20-chip-scroll" id="v20-cat-chip-wrap">
       <div class="v20-chip-row" id="v20-cat-chips" role="tablist" aria-label="카테고리 빠른 필터">
         <button class="v20-chip ${f.cat === 'all' ? 'on' : ''}" data-act="set-filter" data-key="cat" data-val="all" role="tab" aria-selected="${f.cat === 'all'}">전체</button>
@@ -3144,8 +3341,7 @@
   function reviewHTML() {
     const list = rvVisible();
     const n = list.length;
-    const trashN = (S.rvIgnore.items || []).length;
-    const patN = (S.rvIgnore.patterns || []).length;
+    const targets = reviewBulkTargets().length;
     let body = '';
     if (!n) {
       body = `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`;
@@ -3160,25 +3356,17 @@
     }
     return `
     <div class="page-head">
-      <div><div class="page-title">알림 확인함</div><div class="page-sub">자동으로 들어온 알림·명세서 중 확인이 필요한 내역 ${n}건</div></div>
-      <div class="head-actions">
-        ${n ? `<button class="btn btn-sm ${S.rvBulkMode ? 'btn-primary' : ''}" data-act="rv-bulk-toggle">${S.rvBulkMode ? '선택 관리 종료' : '선택 관리'}</button>` : ''}
-        ${S.rvBulkMode && n ? `<button class="btn btn-sm btn-select-all" data-act="rv-bulk-select-all">${bulkSelectAllLabel('rv')}</button>` : ''}
-        <button class="btn btn-sm" data-act="open-tx-add">+ 직접 추가</button>
-      </div>
+      <div><div class="page-title">알림 확인함</div><div class="page-sub">확인할 내역 ${n}건 ${ignoreSyncSlotHTML()}</div></div>
     </div>
     <div class="rv-topbar">
       <div class="rv-seg" role="tablist" aria-label="확인함 보기 방식">
         <button type="button" class="rv-seg-btn ${S.rvView === 'each' ? 'on' : ''}" data-act="rv-view" data-val="each" role="tab" aria-selected="${S.rvView === 'each'}">개별 보기</button>
         <button type="button" class="rv-seg-btn ${S.rvView === 'group' ? 'on' : ''}" data-act="rv-view" data-val="group" role="tab" aria-selected="${S.rvView === 'group'}">묶어보기</button>
       </div>
-      <div class="rv-top-actions">
-        <button type="button" class="btn btn-sm rv-trash-btn" data-act="rv-trash-open">복구함 (${trashN})</button>
-        <button type="button" class="btn btn-sm rv-rules-btn" data-act="rv-rules-open">수집 제외 규칙 (${patN}개)</button>
-      </div>
+      ${n ? `<button type="button" class="btn btn-primary rv-quick-all" data-act="rv-quick-all" ${(targets && !S.rvQuickBusy) ? '' : 'disabled'}>${S.rvQuickBusy ? '정리하는 중…' : `추천 일괄 정리 (${targets}건)`}</button>` : ''}
     </div>
-    <div class="rv-sync-row">${ignoreSyncSlotHTML()}</div>
-    ${n ? reviewToolbarHTML() : ''}
+    ${reviewToolbarHTML(n)}
+    ${n ? dupBannerHTML(list, 'review') : ''}
     ${n ? similarBannerHTML(list, 'review') : ''}
     ${body}${n ? bulkBarHTML('rv') : ''}`;
   }
@@ -3257,7 +3445,7 @@
       </section>
 
       <section class="card" id="cat-manage-card">
-        <div class="card-head"><h3 class="card-title">🏷 카테고리 관리</h3></div>
+        <div class="card-head"><h3 class="card-title">🏷 카테고리 관리</h3><button type="button" class="btn btn-sm cat-merge-open-btn" data-act="cat-merge-open">🔀 카테고리 합치기</button></div>
         ${(() => {
           const qc = QUICK_CATS.filter(quickCatAvailable);
           return qc.length ? `<div class="quick-cat-wrap">
@@ -3265,10 +3453,15 @@
             <div class="quick-cats">${qc.map(p => `<button type="button" class="suggest-chip add quick-cat-chip" data-act="cat-quick-add" data-for="settings" data-name="${esc(p.name)}" data-icon="${esc(p.icon)}" data-color="${esc(p.color)}" data-kind="${esc(p.kind)}">+ ${esc(p.icon)} ${esc(p.name)}</button>`).join('')}</div>
           </div>` : '';
         })()}
-        <div class="tag-list" style="margin-bottom:14px">
-          ${S.cats.map(c => `<span class="tag" style="background:${hexToSoft(c.color)}"><span>${esc(c.icon || '')} ${esc(c.name)}</span><button data-act="del-cat" data-id="${c.id}" aria-label="${esc(c.name)} 삭제">✕</button></span>`).join('')}
+        <div class="cat-manage-list" id="cat-manage-list">
+          ${S.cats.length ? S.cats.map(c => `<div class="cat-manage-row" data-cat-id="${esc(c.id)}">
+            <span class="cat-manage-ico" style="background:${hexToSoft(c.color)}">${esc(c.icon || '🏷')}</span>
+            <span class="cat-manage-main"><b>${esc(c.name)}</b><small>${c.kind === 'income' ? '수입' : '지출'}${c.kind === 'income' ? '' : ''}</small></span>
+            <button type="button" class="btn btn-sm cat-edit-btn" data-act="cat-edit-open" data-id="${esc(c.id)}">수정</button>
+            <button type="button" class="icon-btn cat-del-btn" data-act="del-cat" data-id="${esc(c.id)}" aria-label="${esc(c.name)} 삭제">✕</button>
+          </div>`).join('') : '<p class="hint">카테고리가 없어요.</p>'}
         </div>
-        <div class="field-row">
+        <div class="field-row" style="margin-top:12px">
           <div class="field"><label>새 카테고리 이름</label><input class="input" id="cat-name" placeholder="예: 구독"></div>
           <div class="field"><label>구분</label><select class="select" id="cat-kind"><option value="expense">지출</option><option value="income">수입</option></select></div>
         </div>
@@ -3296,18 +3489,406 @@
     ${LedgerV20.dangerZoneHTML()}`;
   }
 
+  /* ═══════════════ 카테고리 수정·합치기 (v23) ═══════════════
+     DB에 카테고리 수정/병합 RPC가 없어 기존 RPC만 조합한다:
+     ledger_category_add(새 카테고리) → ledger_tx_update(거래 이전) → ledger_rule_save(규칙 이전) →
+     로컬 예산·템플릿 이전 → 모든 이전이 성공한 경우에만 ledger_category_delete(원본 삭제). */
+  function kindOfCat(c) { return c && c.kind === 'income' ? 'income' : 'expense'; }
+  function countByCategory(list) {
+    const out = {};
+    for (const t of (list || [])) {
+      if (!t || !t.category_id) continue;
+      const id = String(t.category_id);
+      out[id] = (out[id] || 0) + 1;
+    }
+    return out;
+  }
+  function setCatModalProgress(m, text) {
+    m.step = text;
+    const el = $('#cat-modal-progress');
+    if (el) { el.hidden = false; el.textContent = text; }
+  }
+  function applyCategoryPrefsMove(srcCats, target, mode) {
+    let changed = false;
+    const cb = S.prefs.categoryBudgets || (S.prefs.categoryBudgets = {});
+    if (mode === 'rename') {
+      const src = srcCats[0];
+      const v = num(cb[src.name]);
+      if (v > 0) {
+        cb[target.name] = Math.max(num(cb[target.name]), v);
+        if (src.name !== target.name) delete cb[src.name];
+        changed = true;
+      }
+    } else {
+      let total = 0;
+      for (const s of srcCats) { const v = num(cb[s.name]); if (v > 0) total += v; }
+      for (const s of srcCats) { if (s.name !== target.name && cb[s.name] != null) { delete cb[s.name]; changed = true; } }
+      if (total > 0) { cb[target.name] = num(cb[target.name]) + total; changed = true; }
+    }
+    const srcIds = new Set(srcCats.map(c => String(c.id)));
+    for (const tpl of (S.prefs.templates || [])) {
+      if (tpl && tpl.categoryId && srcIds.has(String(tpl.categoryId))) { tpl.categoryId = String(target.id); changed = true; }
+    }
+    if (changed) savePrefs();
+    return changed;
+  }
+  // 전체 기간 거래 목록 — 카테고리 이전 대상과 영향 미리보기에 쓴다. RPC 목록 + 앱이 들고 있는 목록을 합쳐 빠짐없이.
+  async function collectAllTx() {
+    const from = new Date('2000-01-01T00:00:00+09:00').toISOString();
+    const to = new Date('2100-01-01T00:00:00+09:00').toISOString();
+    const r = await rpc('ledger_tx_list', { p_token: S.token, p_from: from, p_to: to });
+    if (!r || r.ok === false) throw new Error((r && r.error) || '거래 목록을 불러오지 못했어요');
+    const map = new Map();
+    const add = list => { for (const t of (list || [])) if (t && t.id != null) map.set(String(t.id), t); };
+    add(r.transactions || []);
+    add(S.tx);
+    add(S.trend && S.trend.tx);
+    add(S.review);
+    return Array.from(map.values());
+  }
+  async function migrateCategoryRefs(srcCats, target, ctx) {
+    const srcIds = new Set(srcCats.map(c => String(c.id)));
+    const allTx = await collectAllTx();
+    const moved = allTx.filter(t => t && t.category_id && srcIds.has(String(t.category_id)));
+    const total = moved.length;
+    let txOk = 0, txFail = 0;
+    if (ctx && ctx.progress) ctx.progress(0, total, '이전 중');
+    for (let i = 0; i < moved.length; i++) {
+      const t = moved[i];
+      try {
+        const r = await rpc('ledger_tx_update', { p_token: S.token, p_id: t.id, p_tx: { category_id: target.id } });
+        if (r && r.ok !== false) { txOk++; t.category_id = target.id; } else txFail++;
+      } catch (e) { if (e instanceof AuthError) throw e; txFail++; }
+      if (ctx && ctx.progress) ctx.progress(i + 1, total, '이전 중');
+    }
+    // 거래 이전 중 하나라도 실패하면 규칙·예산·삭제로 넘어가지 않고 안전하게 중단한다
+    if (txFail > 0) return { txTotal: total, txOk, txFail, ruleTotal: 0, ruleOk: 0, ruleFail: 0 };
+    const rules = (S.rules || []).filter(r => r && srcIds.has(String(r.category_id)));
+    let ruleOk = 0, ruleFail = 0;
+    for (const r of rules) {
+      const mer = String(r.merchant_label || r.merchant_key || r.merchant || '').trim();
+      if (!mer) { ruleFail++; continue; }
+      try {
+        const res = await rpc('ledger_rule_save', { p_token: S.token, p_merchant: mer, p_category_id: target.id });
+        if (res && res.ok !== false) ruleOk++; else ruleFail++;
+      } catch (e) { if (e instanceof AuthError) throw e; ruleFail++; }
+    }
+    return { txTotal: total, txOk, txFail, ruleTotal: rules.length, ruleOk, ruleFail };
+  }
+  async function deleteCategoryIds(ids) {
+    let ok = 0, fail = 0;
+    for (const id of ids) {
+      try {
+        const r = await rpc('ledger_category_delete', { p_token: S.token, p_id: id });
+        if (r && r.ok !== false) ok++; else fail++;
+      } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+    }
+    return { ok, fail };
+  }
+
+  function catEditModalHTML(m) {
+    const c = S.cats.find(x => String(x.id) === String(m.id));
+    if (!c) return '';
+    const kind = kindOfCat(c);
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal cat-edit-modal" role="dialog" aria-modal="true" aria-label="카테고리 수정">
+        <div class="modal-head"><h3 class="modal-title">🏷 카테고리 수정</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${m.busy ? 'disabled' : ''}>✕</button></div>
+        <div class="modal-body">
+          <div class="cm-busy" id="cat-modal-progress" ${m.busy ? '' : 'hidden'}>${esc(m.step || '처리 중…')}</div>
+          <div class="field"><label for="cat-edit-name">이름</label><input class="input" id="cat-edit-name" value="${esc(c.name)}" maxlength="40" autocomplete="off" ${m.busy ? 'disabled' : ''}></div>
+          <div class="field-row">
+            <div class="field"><label for="cat-edit-icon">아이콘(이모지)</label><input class="input" id="cat-edit-icon" value="${esc(c.icon || '')}" maxlength="4" placeholder="예: ☕" ${m.busy ? 'disabled' : ''}></div>
+            <div class="field"><label for="cat-edit-color">색상</label><input class="input" id="cat-edit-color" type="color" value="${esc(/^#[0-9a-fA-F]{6}$/.test(c.color || '') ? c.color : '#3182f6')}" style="padding:4px 8px" ${m.busy ? 'disabled' : ''}></div>
+          </div>
+          <div class="field"><label for="cat-edit-kind">구분</label><select class="select" id="cat-edit-kind" ${m.busy ? 'disabled' : ''}><option value="expense" ${kind === 'expense' ? 'selected' : ''}>지출</option><option value="income" ${kind === 'income' ? 'selected' : ''}>수입</option></select></div>
+          <p class="hint cat-edit-note">저장하면 바뀐 내용으로 카테고리를 다시 만든 뒤 이 카테고리의 <b>거래·자동 분류 규칙·카테고리 예산·고정 템플릿</b>을 옮기고 기존 카테고리를 지워요. 옮기는 중 하나라도 실패하면 기존 카테고리는 지우지 않아요.</p>
+          <div class="modal-foot">
+            <button type="button" class="btn" data-act="modal-close" ${m.busy ? 'disabled' : ''}>취소</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-primary" data-act="cat-edit-save" data-id="${esc(c.id)}" ${m.busy ? 'disabled' : ''}>${m.busy ? '저장하는 중…' : '수정 저장'}</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function catMergeCalc(m) {
+    const cats = S.cats;
+    const selSrc = cats.filter(c => m.src && m.src[c.id]);
+    const kinds = new Set(selSrc.map(kindOfCat));
+    const srcKind = kinds.size === 1 ? Array.from(kinds)[0] : '';
+    const mixedKind = kinds.size > 1;
+    const counts = m.counts || null;
+    const txN = selSrc.reduce((n, c) => n + (counts ? (counts[String(c.id)] || 0) : 0), 0);
+    const ruleN = (S.rules || []).filter(r => selSrc.some(c => String(c.id) === String(r.category_id))).length;
+    const tplN = (S.prefs.templates || []).filter(t => selSrc.some(c => String(c.id) === String(t.categoryId))).length;
+    const budgetSum = selSrc.reduce((n, c) => n + num((S.prefs.categoryBudgets || {})[c.name]), 0);
+    const budgetCnt = selSrc.filter(c => num((S.prefs.categoryBudgets || {})[c.name]) > 0).length;
+    const target = m.targetMode === 'new' ? null : cats.find(c => String(c.id) === String(m.targetId));
+    const newName = String(m.newName || '').trim();
+    let err = '';
+    if (m.loading) err = '';
+    else if (m.loadErr) err = m.loadErr + ' — 잠시 후 다시 시도해 주세요';
+    else if (!selSrc.length) err = '합칠 원본 카테고리를 1개 이상 선택해 주세요';
+    else if (mixedKind) err = '같은 구분(지출/수입)의 카테고리끼리만 합칠 수 있어요';
+    else if (m.targetMode === 'new') {
+      if (!newName) err = '새 카테고리 이름을 입력해 주세요';
+      else if (cats.some(c => catNameOf(c) === newName)) err = `'${newName}' 카테고리가 이미 있어요. 기존 카테고리를 남길 대상으로 고르거나 다른 이름을 써 주세요`;
+    } else {
+      if (!target) err = '남길 카테고리를 선택해 주세요';
+      else if (m.src && m.src[target.id]) err = '남길 카테고리는 합칠 원본에서 빠 주세요';
+      else if (srcKind && kindOfCat(target) !== srcKind) err = '남길 카테고리는 원본과 같은 구분(지출/수입)이어야 해요';
+    }
+    const targetName = m.targetMode === 'new' ? newName : (target ? target.name : '');
+    const targetBudget = target ? num((S.prefs.categoryBudgets || {})[target.name]) : 0;
+    return { selSrc, srcKind, mixedKind, txN, ruleN, tplN, budgetSum, budgetCnt, target, newName, err, targetName, targetBudget, ready: !err && !m.loading && !m.busy };
+  }
+  function catMergePreviewHTML(m) {
+    if (m.loading) return '<div class="cm-preview"><span class="cm-loading">영향을 계산하는 중…</span></div>';
+    const c = catMergeCalc(m);
+    if (m.loadErr) return `<div class="cm-preview"><div class="cm-err">${esc(c.err)} <button type="button" class="btn btn-sm" data-act="cat-merge-reload">다시 불러오기</button></div></div>`;
+    if (!c.selSrc.length) return `<div class="cm-preview"><div class="cm-err">${esc(c.err)}</div></div>`;
+    const rows = [
+      `<div class="cm-stat"><span>옮길 거래</span><b class="num">거래 ${c.txN}건</b></div>`,
+      `<div class="cm-stat"><span>자동 분류 규칙</span><b class="num">규칙 ${c.ruleN}건</b></div>`,
+      `<div class="cm-stat"><span>카테고리별 예산</span><b class="num">${c.budgetCnt ? `예산 ${won(c.budgetSum)}` : '없음'}</b></div>`,
+      `<div class="cm-stat"><span>고정 템플릿</span><b class="num">템플릿 ${c.tplN}건</b></div>`,
+    ].join('');
+    let extra = '';
+    if (c.err) extra += `<div class="cm-err">${esc(c.err)}</div>`;
+    if (c.budgetSum > 0 && m.targetMode === 'new') extra += `<p class="hint cm-hint">새 카테고리 '${esc(c.newName)}' 예산 ${won(c.budgetSum)}으로 옮겨요.</p>`;
+    else if (c.budgetSum > 0 && c.target) extra += c.targetBudget > 0
+      ? `<p class="hint cm-hint">'${esc(c.target.name)}' 예산 ${won(c.targetBudget)} + ${won(c.budgetSum)} = <b>${won(c.targetBudget + c.budgetSum)}</b>으로 합산돼요.</p>`
+      : `<p class="hint cm-hint">'${esc(c.target.name)}' 카테고리 예산을 <b>${won(c.budgetSum)}</b>으로 정해요.</p>`;
+    if (!c.err) extra += `<p class="hint cm-hint">원본 ${c.selSrc.length}개 → ${esc(josaRo(`'${c.targetName}'`))} 합치고, 이전이 모두 성공한 경우에만 원본을 지워요.</p>`;
+    return `<div class="cm-preview"><div class="cm-stats">${rows}</div>${extra}</div>`;
+  }
+  function catMergeModalHTML(m) {
+    const cats = S.cats;
+    const c = catMergeCalc(m);
+    const selSrc = c.selSrc;
+    const pool = cats.filter(x => !(m.src && m.src[x.id]));
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal cm-modal" role="dialog" aria-modal="true" aria-label="카테고리 합치기">
+        <div class="modal-head"><h3 class="modal-title">🔀 카테고리 합치기</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기" ${m.busy ? 'disabled' : ''}>✕</button></div>
+        <div class="modal-body cm-body">
+          <div class="cm-busy" id="cat-modal-progress" ${m.busy ? '' : 'hidden'}>${esc(m.step || '처리 중…')}</div>
+          <div class="cm-sec">
+            <div class="cm-sec-title">① 합칠(없앨) 원본 카테고리 <span class="cm-sec-sub">2개 이상 고르면 한 번에 합쳐요</span></div>
+            <div class="cm-src-list">
+              ${cats.map(x => {
+      const on = !!(m.src && m.src[x.id]);
+      const cnt = m.counts ? (m.counts[String(x.id)] || 0) : null;
+      return `<label class="cm-src ${on ? 'on' : ''}"><input type="checkbox" data-cm-src="${esc(x.id)}" ${on ? 'checked' : ''} ${m.busy ? 'disabled' : ''}><span class="cm-src-ico" style="background:${hexToSoft(x.color)}">${esc(x.icon || '🏷')}</span><span class="cm-src-main"><b>${esc(x.name)}</b><small>${kindOfCat(x) === 'income' ? '수입' : '지출'}${cnt != null ? ` · 거래 ${cnt}건` : ''}</small></span></label>`;
+    }).join('')}
+            </div>
+          </div>
+          <div class="cm-sec">
+            <div class="cm-sec-title">② 남길(통합 대상) 카테고리</div>
+            <div class="cm-target">
+              <label class="cm-radio"><input type="radio" name="cm-target-mode" value="existing" data-cm-target-mode="existing" ${m.targetMode !== 'new' ? 'checked' : ''} ${m.busy ? 'disabled' : ''}><span>기존 카테고리</span></label>
+              <select class="select" id="cat-merge-target" data-change="cm-target-id" aria-label="남길 카테고리 선택" ${m.targetMode === 'new' || m.busy ? 'disabled' : ''}>
+                <option value="">남길 카테고리 선택</option>
+                ${pool.map(x => `<option value="${esc(x.id)}" ${String(m.targetId) === String(x.id) ? 'selected' : ''}>${esc((x.icon ? x.icon + ' ' : '') + x.name)} (${kindOfCat(x) === 'income' ? '수입' : '지출'})</option>`).join('')}
+              </select>
+              <label class="cm-radio"><input type="radio" name="cm-target-mode" value="new" data-cm-target-mode="new" ${m.targetMode === 'new' ? 'checked' : ''} ${m.busy ? 'disabled' : ''}><span>새 이름으로 만들기</span></label>
+              <div class="cm-new ${m.targetMode === 'new' ? '' : 'off'}" id="cat-merge-new-field">
+                <input class="input" id="cat-merge-new-name" placeholder="새 카테고리 이름 (예: 생활용품)" value="${esc(m.newName || '')}" maxlength="40" autocomplete="off" data-input="cm-new-name" ${m.targetMode === 'new' && !m.busy ? '' : 'disabled'}>
+                <div class="cm-new-row">
+                  <input class="input cm-new-icon" id="cat-merge-new-icon" placeholder="아이콘" maxlength="4" value="${esc(m.newIcon || (selSrc[0] && selSrc[0].icon) || '')}" data-input="cm-new-icon" ${m.targetMode === 'new' && !m.busy ? '' : 'disabled'} aria-label="새 카테고리 아이콘">
+                  <input class="input cm-new-color" id="cat-merge-new-color" type="color" value="${esc(m.newColor || (selSrc[0] && selSrc[0].color) || '#3182f6')}" data-input="cm-new-color" ${m.targetMode === 'new' && !m.busy ? '' : 'disabled'} aria-label="새 카테고리 색상">
+                </div>
+              </div>
+            </div>
+            <div id="cat-merge-preview">${catMergePreviewHTML(m)}</div>
+          </div>
+        </div>
+        <div class="cm-foot">
+          <button type="button" class="btn" data-act="modal-close" ${m.busy ? 'disabled' : ''}>취소</button>
+          <button type="button" class="btn btn-danger" data-act="cat-merge-apply" id="cat-merge-apply" ${c.ready ? '' : 'disabled'}>${m.busy ? '합치는 중…' : '카테고리 합치기'}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  function syncCatMergeModal() {
+    const m = S.modal;
+    if (!m || m.type !== 'catMerge') return;
+    const pv = $('#cat-merge-preview'); if (pv) pv.innerHTML = catMergePreviewHTML(m);
+    const btn = $('#cat-merge-apply'); if (btn) btn.disabled = !catMergeCalc(m).ready;
+  }
+  function openCatMerge() {
+    if (!S.cats.length) { toast('카테고리가 없어요', true); return; }
+    openModal({ type: 'catMerge', src: {}, targetMode: 'existing', targetId: '', newName: '', newIcon: '', newColor: '', busy: false, loading: true, counts: null, loadErr: '', txAll: null });
+    loadCatMergePreview().catch(() => { });
+  }
+  async function loadCatMergePreview() {
+    const m = S.modal;
+    if (!m || m.type !== 'catMerge') return;
+    m.loading = true; m.loadErr = '';
+    try {
+      const all = await collectAllTx();
+      if (!S.modal || S.modal.type !== 'catMerge') return;
+      S.modal.txAll = all;
+      S.modal.counts = countByCategory(all.concat(S.review || []));
+    } catch (e) {
+      if (!S.modal || S.modal.type !== 'catMerge') return;
+      S.modal.loadErr = e && e.message ? e.message : '거래를 불러오지 못했어요';
+    }
+    if (!S.modal || S.modal.type !== 'catMerge') return;
+    S.modal.loading = false;
+    renderModal();
+  }
+
+  async function saveCategoryEdit(id) {
+    const m = S.modal;
+    if (!m || m.type !== 'catEdit' || m.busy) return;
+    const old = S.cats.find(c => String(c.id) === String(id));
+    if (!old) { closeModal(); return; }
+    const name = String(($('#cat-edit-name') || {}).value || '').trim();
+    const kind = ($('#cat-edit-kind') || {}).value === 'income' ? 'income' : 'expense';
+    const icon = String(($('#cat-edit-icon') || {}).value || '').trim();
+    const ci = $('#cat-edit-color');
+    const color = (ci && ci.value) ? ci.value : (old.color || '#8b95a1');
+    if (!name) { toast('카테고리 이름을 입력해 주세요', true); return; }
+    const changed = name !== old.name || kind !== kindOfCat(old) || icon !== String(old.icon || '') || String(color).toLowerCase() !== String(old.color || '').toLowerCase();
+    if (!changed) { toast('바뀐 내용이 없어요'); closeModal(); return; }
+    const clash = S.cats.find(c => String(c.id) !== String(id) && catNameOf(c) === name);
+    if (clash) { toast(`'${name}' 카테고리가 이미 있어요. 합치려면 '카테고리 합치기'를 이용해 주세요`, true); return; }
+    if (!confirm(`'${old.name}' 카테고리를 수정할까요?\n거래·규칙·예산·템플릿을 옮긴 뒤 기존 카테고리를 지워요.`)) return;
+    m.busy = true; m.step = '처리 중…'; renderModal();
+    try {
+      const r = await rpc('ledger_category_add', { p_token: S.token, p_name: name, p_color: color, p_kind: kind, p_icon: icon });
+      if (!r || r.ok === false) throw new Error((r && r.error) || '카테고리를 수정하지 못했어요');
+      const lr = await rpc('ledger_category_list', { p_token: S.token });
+      if (!lr || lr.ok === false) throw new Error((lr && lr.error) || '카테고리 목록을 불러오지 못했어요');
+      const cats = lr.categories || [];
+      const rid = r.category && r.category.id != null ? String(r.category.id) : '';
+      let target = rid ? cats.find(c => String(c.id) === rid) : null;
+      const inPlace = !!(target && String(target.id) === String(old.id));
+      if (!target) target = cats.find(c => String(c.id) !== String(old.id) && catNameOf(c) === name && kindOfCat(c) === kind) || null;
+      if (!target) throw new Error('바뀐 카테고리를 확인하지 못했어요. 잠시 후 다시 시도해 주세요');
+      if (!inPlace && S.cats.some(c => String(c.id) === String(target.id) && String(c.id) !== String(old.id))) {
+        throw new Error(`'${name}' 카테고리가 이미 있어요. 합치려면 '카테고리 합치기'를 이용해 주세요`);
+      }
+      if (!inPlace) {
+        const res = await migrateCategoryRefs([old], target, { progress: (i, tot, label) => setCatModalProgress(m, `${label} (${i}/${tot})…`) });
+        if (res.txFail > 0 || res.ruleFail > 0) {
+          m.busy = false; closeModal();
+          try { await loadAll(); } catch (e) { handleErr(e); }
+          toast(`이전 중 ${res.txFail + res.ruleFail}건 실패 — 기존 카테고리는 지우지 않았어요`, true);
+          render();
+          return;
+        }
+        applyCategoryPrefsMove([old], target, 'rename');
+        const delRes = await deleteCategoryIds([old.id]);
+        m.busy = false; closeModal();
+        S.cats = cats;
+        try { await loadAll(); } catch (e) { handleErr(e); }
+        let msg = `'${old.name}' 카테고리를 ${josaRo(`'${target.name}'`)} 바꿨어요 · 거래 ${res.txOk}건 · 규칙 ${res.ruleOk}건 이동`;
+        if (delRes.fail) msg += ` · 기존 카테고리는 자동으로 지우지 못했어요`;
+        toast(msg, delRes.fail > 0);
+        render();
+        return;
+      }
+      // 서버가 같은 행을 바로 수정한 경우
+      m.busy = false; closeModal();
+      S.cats = cats;
+      try { await loadAll(); } catch (e) { handleErr(e); }
+      const after = S.cats.find(c => String(c.id) === String(old.id)) || {};
+      const nameKindOk = catNameOf(after) === name && kindOfCat(after) === kind;
+      const lookOk = String(after.icon || '') === icon && String(after.color || '').toLowerCase() === String(color).toLowerCase();
+      const allApplied = nameKindOk && lookOk;
+      toast(allApplied ? '카테고리를 수정했어요'
+        : (nameKindOk && !lookOk ? '아이콘·색상은 같은 이름으로 바꿀 수 없어요. 이름을 함께 바꿔 다시 시도해 주세요'
+          : '카테고리를 수정했지만 일부 내용은 서버에 반영되지 않았어요'), !allApplied);
+      render();
+    } catch (e) {
+      m.busy = false;
+      try { renderModal(); } catch (e2) { }
+      throw e;
+    }
+  }
+
+  async function applyCategoryMerge() {
+    const m = S.modal;
+    if (!m || m.type !== 'catMerge' || m.busy) return;
+    const c = catMergeCalc(m);
+    if (c.err) { toast(c.err, true); return; }
+    const srcCats = c.selSrc;
+    const createNew = m.targetMode === 'new';
+    const kind = c.srcKind || 'expense';
+    const newName = c.newName;
+    const targetShow = createNew ? newName : c.target.name;
+    if (!confirm(`카테고리 ${srcCats.length}개를 '${targetShow}'${josaRo(`'${targetShow}'`).slice(targetShow.length + 2)} 합칠까요?\n거래 ${c.txN}건 · 규칙 ${c.ruleN}건 · 템플릿 ${c.tplN}건을 옮긴 뒤 원본 카테고리를 지워요.`)) return;
+    m.busy = true; m.step = createNew ? '새 카테고리를 만드는 중…' : '이전 준비 중…'; renderModal();
+    let target = createNew ? null : c.target;
+    try {
+      if (createNew) {
+        const icon = String(m.newIcon != null && m.newIcon !== '' ? m.newIcon : (srcCats[0].icon || '')).trim();
+        const color = m.newColor || srcCats[0].color || '#8b95a1';
+        const r = await rpc('ledger_category_add', { p_token: S.token, p_name: newName, p_color: color, p_kind: kind, p_icon: icon });
+        if (!r || r.ok === false) throw new Error((r && r.error) || '새 카테고리를 만들지 못했어요');
+        const lr = await rpc('ledger_category_list', { p_token: S.token });
+        if (!lr || lr.ok === false) throw new Error((lr && lr.error) || '카테고리 목록을 불러오지 못했어요');
+        const cats = lr.categories || [];
+        const rid = r.category && r.category.id != null ? String(r.category.id) : '';
+        target = rid ? cats.find(x => String(x.id) === rid) : null;
+        if (!target) target = cats.find(x => !srcCats.some(s => String(s.id) === String(x.id)) && catNameOf(x) === newName && kindOfCat(x) === kind) || null;
+        if (!target) throw new Error('새 카테고리를 확인하지 못했어요');
+        if (S.cats.some(x => String(x.id) === String(target.id))) throw new Error(`'${newName}' 카테고리가 이미 있어요`);
+        S.cats = cats;
+      }
+      const res = await migrateCategoryRefs(srcCats, target, { progress: (i, tot, label) => setCatModalProgress(m, `${label} (${i}/${tot})…`) });
+      if (res.txFail > 0 || res.ruleFail > 0) {
+        m.busy = false; closeModal();
+        try { await loadAll(); } catch (e) { handleErr(e); }
+        toast(`이전 중 ${res.txFail + res.ruleFail}건 실패 — 원본 카테고리는 지우지 않았어요`, true);
+        render();
+        return;
+      }
+      applyCategoryPrefsMove(srcCats, target, 'merge');
+      const delRes = await deleteCategoryIds(srcCats.map(s => s.id));
+      m.busy = false; closeModal();
+      try { await loadAll(); } catch (e) { handleErr(e); }
+      let msg = `카테고리 ${srcCats.length}개를 ${josaRo(`'${target.name}'`)} 합쳤어요 · 거래 ${res.txOk}건 · 규칙 ${res.ruleOk}건`;
+      if (delRes.fail) msg += ` · 원본 ${delRes.fail}개는 자동으로 지우지 못했어요`;
+      toast(msg, delRes.fail > 0);
+      render();
+    } catch (e) {
+      m.busy = false;
+      try { renderModal(); } catch (e2) { }
+      if (e instanceof AuthError) { handleErr(e); return; }
+      toast(e && e.message ? e.message : '카테고리를 합치지 못했어요', true);
+    }
+  }
+
   /* ═══════════════ modals ═══════════════ */
+  /* 모달 배경 스크롤 잠금 — 열기 전 body overflow 값을 기억했다가 닫을 때 정확히 되돌린다 (v23) */
+  let bodyOverflowPrev = '';
+  function lockBodyScroll() {
+    if (document.body.classList.contains('modal-open')) return;
+    bodyOverflowPrev = document.body.style.overflow || '';
+    document.body.classList.add('modal-open');
+    document.body.style.overflow = 'hidden';
+  }
+  function unlockBodyScroll() {
+    if (!document.body.classList.contains('modal-open')) return;
+    document.body.classList.remove('modal-open');
+    document.body.style.overflow = bodyOverflowPrev;
+    bodyOverflowPrev = '';
+  }
+
   function openModal(m) { S.modal = m; renderModal(); }
   function closeModal() {
     const back = S.modal && S.modal.type === 'tpl' && S.tplFromList;
-    S.modal = null; S.importState = null; document.body.style.overflow = '';
+    S.modal = null; S.importState = null; unlockBodyScroll();
     if (back) { S.tplFromList = false; S.modal = { type: 'tplList' }; renderModal(); return; }
     renderModal();
   }
 
   function renderModal() {
     const root = $('#modal-root'); if (!root) return;
-    if (!S.modal) { root.innerHTML = ''; document.body.style.overflow = ''; return; }
+    if (!S.modal) { root.innerHTML = ''; unlockBodyScroll(); return; }
     const m = S.modal;
     let html = '';
     if (m.type === 'tx') html = txModalHTML(m);
@@ -3324,8 +3905,12 @@
     else if (m.type === 'rvQuick') html = rvQuickModalHTML(m);
     else if (m.type === 'exclude') html = excludeModalHTML(m);
     else if (m.type === 'rvTrash') html = rvTrashModalHTML();
+    else if (m.type === 'dup') html = dupModalHTML(m);
+    else if (m.type === 'catEdit') html = catEditModalHTML(m);
+    else if (m.type === 'catMerge') html = catMergeModalHTML(m);
+    if (!html) { S.modal = null; root.innerHTML = ''; unlockBodyScroll(); return; }
     root.innerHTML = html;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     if (m.type === 'tx') syncTxFields();
     if (m.type === 'acc') syncAccFields();
   }
@@ -3783,6 +4368,8 @@
       case 'month-now': S.month = nowMonthKST(); S.calDay = null; await Promise.all([reloadMonth(), reloadTrend()]); render(); break;
       case 'set-filter': S.filters[el.dataset.key] = el.dataset.val; render(); break;
       case 'tx-view': S.txView = el.dataset.val === 'merchant' ? 'merchant' : el.dataset.val === 'calendar' ? 'calendar' : 'list'; render(); break;
+      case 'tx-filters-toggle': S.txFiltersOpen = !S.txFiltersOpen; render(); break;
+      case 'tx-more-toggle': S.txMoreOpen = !S.txMoreOpen; render(); break;
       case 'cal-select': {
         const ds = el.dataset.day || '';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) break;
@@ -4003,6 +4590,60 @@
         render();
         break;
       }
+      case 'dup-open': {
+        const scope = el.dataset.scope === 'review' ? 'review' : 'tx';
+        const groups = detectDuplicates(scope === 'review' ? rvVisible() : S.tx);
+        if (!groups.length) { toast('중복 의심 거래가 없어요'); break; }
+        openModal({ type: 'dup', scope, keep: {}, del: {}, busy: false });
+        break;
+      }
+      case 'dup-hide': {
+        const m = S.modal;
+        if (!m || m.type !== 'dup' || m.busy) break;
+        const key = el.dataset.key || '';
+        if (key && !(S.dupHidden || []).includes(key)) { S.dupHidden = (S.dupHidden || []).concat(key); saveDupHidden(); }
+        closeModal();
+        render();
+        toast('이 묶음은 다시 알리지 않을게요');
+        break;
+      }
+      case 'dup-apply': {
+        const m = S.modal;
+        if (!m || m.type !== 'dup' || m.busy) break;
+        const total = dupDelCount(m);
+        if (!total) { toast('삭제할 중복 거래를 선택해 주세요', true); break; }
+        if (!confirm(`선택한 중복 ${total}건을 삭제할까요?\n남길 거래는 그대로 유지돼요.`)) break;
+        m.busy = true; renderModal();
+        let ok = 0, fail = 0;
+        try {
+          for (const g of m.groups) {
+            const keepId = String(m.keep[g.key] || '');
+            for (const t of g.items) {
+              const id = String(t.id);
+              if (id === keepId || !(m.del[g.key] && m.del[g.key][id])) continue;
+              try {
+                const r = await rpc('ledger_tx_delete', { p_token: S.token, p_id: t.id });
+                if (r && r.ok !== false) ok++; else fail++;
+              } catch (e) { if (e instanceof AuthError) throw e; fail++; }
+            }
+          }
+        } finally { m.busy = false; }
+        closeModal();
+        try { await loadAll(); } catch (e) { handleErr(e); }
+        toast(fail ? `중복 ${ok}건 삭제 · ${fail}건 실패` : `중복 ${ok}건을 정리했어요`, fail > 0);
+        render();
+        break;
+      }
+      case 'cat-edit-open': {
+        const c = S.cats.find(x => String(x.id) === String(el.dataset.id));
+        if (!c) break;
+        openModal({ type: 'catEdit', id: c.id, busy: false, step: '' });
+        break;
+      }
+      case 'cat-edit-save': await saveCategoryEdit(el.dataset.id || ''); break;
+      case 'cat-merge-open': openCatMerge(); break;
+      case 'cat-merge-reload': loadCatMergePreview().catch(() => { }); break;
+      case 'cat-merge-apply': await applyCategoryMerge(); break;
       case 'tx-save': acting = true; try { await saveTx(el.dataset.id || null); } finally { acting = false; } break;
       case 'tx-delete': {
         if (!confirm('이 거래를 삭제할까요?')) break;
@@ -4598,6 +5239,71 @@
   });
 
   document.addEventListener('change', async ev => {
+    const dupKeep = ev.target.closest && ev.target.closest('[data-dup-keep]');
+    if (dupKeep) {
+      const m = S.modal;
+      if (m && m.type === 'dup' && !m.busy) {
+        const key = dupKeep.dataset.dupKeep, id = String(dupKeep.dataset.dupId || '');
+        const g = (m.groups || []).find(x => x.key === key);
+        if (g && id) {
+          m.keep[key] = id;
+          const next = {};
+          for (const t of g.items) { const tid = String(t.id); if (tid !== id) next[tid] = true; }
+          m.del[key] = next;
+          syncDupGroupDom(m, key);
+        }
+      }
+      return;
+    }
+    const dupDel = ev.target.closest && ev.target.closest('[data-dup-del]');
+    if (dupDel) {
+      const m = S.modal;
+      if (m && m.type === 'dup' && !m.busy) {
+        const key = dupDel.dataset.dupDel, id = String(dupDel.dataset.dupId || '');
+        if (id && id !== String(m.keep[key])) {
+          m.del[key] = m.del[key] || {};
+          if (dupDel.checked) m.del[key][id] = true; else delete m.del[key][id];
+          syncDupGroupDom(m, key);
+        }
+      }
+      return;
+    }
+    const cmSrc = ev.target.closest && ev.target.closest('[data-cm-src]');
+    if (cmSrc) {
+      const m = S.modal;
+      if (m && m.type === 'catMerge' && !m.busy) {
+        const id = String(cmSrc.dataset.cmSrc || '');
+        const cat = S.cats.find(c => String(c.id) === id);
+        if (cat) {
+          m.src = m.src || {};
+          if (cmSrc.checked) {
+            const first = S.cats.find(c => m.src[c.id]);
+            if (first && kindOfCat(first) !== kindOfCat(cat)) {
+              cmSrc.checked = false;
+              toast('같은 구분(지출/수입)의 카테고리끼리만 합칠 수 있어요', true);
+              return;
+            }
+            m.src[id] = true;
+            if (String(m.targetId) === id) { m.targetId = ''; }
+          } else {
+            delete m.src[id];
+          }
+        }
+        renderModal();
+      }
+      return;
+    }
+    const cmMode = ev.target.closest && ev.target.closest('[data-cm-target-mode]');
+    if (cmMode) {
+      const m = S.modal;
+      if (m && m.type === 'catMerge' && !m.busy) {
+        m.targetMode = cmMode.value === 'new' ? 'new' : 'existing';
+        if (m.targetMode === 'new') m.targetId = '';
+        else m.newName = '';
+        renderModal();
+      }
+      return;
+    }
     const txCb = ev.target.closest && ev.target.closest('[data-bulk-tx]');
     if (txCb) {
       if (txCb.checked) S.bulkSel[txCb.dataset.bulkTx] = true; else delete S.bulkSel[txCb.dataset.bulkTx];
@@ -4665,6 +5371,14 @@
         const tb = $('#rv-auto-rule'); if (tb) tb.checked = S.reviewAutoRule;
       }
       else if (k === 'rvq-catf') { if (S.modal && S.modal.type === 'rvQuick') { S.modal.catF = el.value || ''; rvQuickModalUpdate(); } }
+      else if (k === 'cm-target-id') {
+        if (S.modal && S.modal.type === 'catMerge' && !S.modal.busy) {
+          const id = el.value || '';
+          S.modal.targetId = id;
+          if (id && S.modal.src && S.modal.src[id]) { S.modal.targetId = ''; el.value = ''; toast('남길 카테고리는 원본에서 빼 주세요', true); }
+          syncCatMergeModal();
+        }
+      }
       else if (k === 'similar-cat') {
         if (S.modal && S.modal.type === 'similar') { S.modal.catId = el.value || ''; S.modal.catInit = true; syncSimilarModalControls(); }
       }
@@ -4715,11 +5429,37 @@
       if (S.modal && S.modal.type === 'similar') { S.modal.repName = el.value; syncSimilarModalControls(); }
     } else if (el.dataset.input === 'rvq-q') {
       if (S.modal && S.modal.type === 'rvQuick') { S.modal.q = el.value; rvQuickModalUpdate(); }
+    } else if (el.dataset.input === 'cm-new-name') {
+      if (S.modal && S.modal.type === 'catMerge' && !S.modal.busy) { S.modal.newName = el.value; syncCatMergeModal(); }
+    } else if (el.dataset.input === 'cm-new-icon') {
+      if (S.modal && S.modal.type === 'catMerge' && !S.modal.busy) { S.modal.newIcon = el.value; }
+    } else if (el.dataset.input === 'cm-new-color') {
+      if (S.modal && S.modal.type === 'catMerge' && !S.modal.busy) { S.modal.newColor = el.value; }
     }
   });
 
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape' && S.modal && !S.modal.busy) closeModal();
+  });
+
+  /* v23: 모바일 키보드가 열려 입력칸이 가려지지 않도록 
+     모달 높이를 실제 보이는 화면에 맞추고(--vvh), 포커스된 입력칸을 부드럽게 가운데로 옮긴다. */
+  function syncViewportHeight() {
+    if (!window.visualViewport) return;
+    document.documentElement.style.setProperty('--vvh', Math.round(window.visualViewport.height) + 'px');
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportHeight);
+    syncViewportHeight();
+  }
+  document.addEventListener('focusin', ev => {
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (!t.closest('#modal-root .modal')) return;
+    if (!(t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    setTimeout(() => {
+      try { if (document.activeElement === t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { }
+    }, 260);
   });
 
   /* ═══════════════ import (명세서) ═══════════════ */
