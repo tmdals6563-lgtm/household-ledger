@@ -347,6 +347,7 @@
     trend: null, prefs: loadPrefs(), offline: false,
     tplFromList: false, installForce: false,
     txView: 'list', mExpand: {}, cancelFixBusy: false, calDay: null,
+    helpDismissed: loadHelpDismissed(), dupCleanAt: loadDupCleanAt(),
     txFiltersOpen: false, txMoreOpen: false, dupHidden: loadDupHidden(),
     reviewAutoRule: loadReviewAutoRule(), rvQuickBusy: false,
     rvView: loadRvView(), rvGroupOpen: {}, rvGroupSel: {}, rvBusy: false,
@@ -378,6 +379,114 @@
   function catMap() { return Object.fromEntries(S.cats.map(c => [c.id, c])); }
   function emptyHTML(title, sub) {
     return `<div class="empty"><span class="big">🗂️</span>${esc(title)}${sub ? `<div style="margin-top:4px;font-size:12.5px">${esc(sub)}</div>` : ''}</div>`;
+  }
+  /* 빈 상태 — 다음에 뭘 하면 되는지 버튼까지 붙여 보여준다 (v24) */
+  function nextEmptyHTML(icon, title, subHTML, actionsHTML) {
+    return `<div class="empty next-empty"><span class="big" aria-hidden="true">${icon}</span><b class="ne-title">${esc(title)}</b>${subHTML ? `<div class="ne-sub">${subHTML}</div>` : ''}${actionsHTML ? `<div class="ne-actions">${actionsHTML}</div>` : ''}</div>`;
+  }
+
+  /* ═══════════════ 도움말 (v24) ═══════════════
+     헤더 ? 버튼 · 현재 탭 맞춤 도움말 모달 · 첫 방문 한 줄 가이드 배너.
+     배너를 닫으면 ledger.helpDismissed.v1 에 기억하고, ? 도움말에서 언제든 다시 켤 수 있다. */
+  const HELP_DISMISS_KEY = 'ledger.helpDismissed.v1';
+  function loadHelpDismissed() { try { return localStorage.getItem('ledger.helpDismissed.v1') === '1'; } catch (e) { return false; } }
+  function saveHelpDismissed(v) { try { if (v) localStorage.setItem('ledger.helpDismissed.v1', '1'); else localStorage.removeItem('ledger.helpDismissed.v1'); } catch (e) { } }
+
+  const HELP_BANNER = {
+    dashboard: '처음이세요? 오른쪽 위 <b>?</b> 를 누르면 홈 화면 읽는 법을 알려드려요.',
+    tx: '거래를 길게 누르면 여러 건을 한 번에 정리할 수 있어요. 더 보기는 <b>?</b> 에서.',
+    review: '알림을 확인 저장하면 같은 가맹점은 다음부터 자동 분류돼요. 더 보기는 <b>?</b> 에서.',
+  };
+  function helpBannerHTML(tab) {
+    if (S.helpDismissed) return '';
+    const msg = HELP_BANNER[tab];
+    if (!msg) return '';
+    return `<div class="help-banner" id="help-banner-${tab}" role="note">
+      <span class="hb-ico" aria-hidden="true">💡</span>
+      <span class="hb-txt">${msg}</span>
+      <button type="button" class="hb-close" data-act="help-banner-close" aria-label="안내 닫기">✕</button>
+    </div>`;
+  }
+
+  const HELP_TABS = [
+    { id: 'dashboard', icon: '📊', label: '홈', title: '홈 화면 읽는 법', items: [
+      ['예상 잔액', '전월 잔액 + 이번 달 수입 − 이번 달 지출이에요. 위의 달 이동으로 월을 바꾸면 그 달 기준으로 다시 계산돼요.'],
+      ['쓸 수 있는 돈', '예상 잔액에서 비가용자금(묶인 돈·예약금)을 뺀 금액이에요. 사업 경비 제외를 켜면 생활비 통계에서 사업 경비가 빠져요.'],
+      ['월 목표 예산 · 카테고리별 예산', '설정의 월 목표 예산·카테고리별 예산에서 정하면 홈 카드에 진행률 막대와 초과 배지가 떠요.'],
+      ['연간 결산 리포트', '홈의 연간 결산 카드에서 연도별 총수입·총지출·저축률과 많이 쓴 카테고리 TOP 5를 볼 수 있어요.'],
+      ['최근 6개월 추이', '카테고리별 월 추이에서 카테고리를 누르면 가맹점별로 펼쳐져요.'],
+    ] },
+    { id: 'tx', icon: '🧾', label: '거래', title: '거래내역 사용법', items: [
+      ['세 가지 보기', '목록은 날짜별 거래, 모아보기는 결제처별 묶음(온라인쇼핑·주유소·카페·식당·편의점·교통·구독·병원), 달력은 날짜를 눌러 그날 거래를 펼쳐 봐요.'],
+      ['길게 눌러 일괄 선택 (450ms)', '거래를 0.45초 길게 누르면 선택 관리가 켜져요. 여러 건을 골라 카테고리·계좌를 한 번에 바꾸거나 삭제하고, 전체 선택으로 지금 목록을 다 고를 수 있어요.'],
+      ['취소건 정리', '메모에 취소일이 있는데 DB엔 아직 취소가 안 된 거래는 위 배너의 DB에 취소 반영을 누르면 한 번에 정리돼요. 필터에서 취소 제외·취소만 고를 수 있어요.'],
+      ['중복 거래 정리', '같은 날 같은 금액이 두 건 이상이면 중복 의심 배너가 떠요. 정리를 누르면 묶음별로 남길 거래를 고르고 나머지를 지워요.'],
+      ['필터 · CSV', '필터에서 유형·계좌·카테고리·취소건·정렬·검색을 고르고, 더보기에서 CSV 내보내기와 고정 템플릿을 열어요.'],
+    ] },
+    { id: 'fixed', icon: '📌', label: '고정비', title: '고정비 화면 사용법', items: [
+      ['한 화면에 모아 보기', '매달 나가는 고정 지출·구독·할부 월 상환·대출 이자를 합쳐 보여줘요. 위 지표를 누르면 구독만 볼 수도 있어요.'],
+      ['고정 지출·수입 템플릿', '거래의 더보기 > 고정 템플릿(또는 설정의 고정 템플릿)에서 만들어요. 이번 달 등록을 누르면 거래에 한 번에 들어가고, 이미 등록한 달은 등록됨으로 바뀌어 같은 템플릿이 두 번 들어가지 않아요.'],
+      ['고정 지출·구독 항목', '이 화면 아래에서 이름과 월 금액을 넣어 바로 추가해요. 이 기기(localStorage)에 저장돼요.'],
+      ['할부 · 대출', '할부 완납 예정과 대출 잔액 감소 추이도 함께 보여줘요. 할부 회차는 거래의 할부 개월에서 계산돼요.'],
+    ] },
+    { id: 'goals', icon: '🎯', label: '목표', title: '목표·예산 사용법', items: [
+      ['돈 모으기 목표', '목표 금액·기한·종류를 넣으면 달성률과 기한까지 매달 넣어야 하는 금액을 계산해요. 비상·경조사 목표 제안으로 바로 만들 수도 있어요.'],
+      ['배분 넣기', '카드 아래 넣을 금액에 적고 넣기를 누르면 모은 돈에 더해져요. 홈의 월말 결산 · 남은 돈 나누기에서도 배분할 수 있어요.'],
+      ['월 목표 · 카테고리별 예산', '설정의 월 목표 예산과 카테고리별 예산에서 정해요. 홈 카드에 진행률과 초과 배지가 떠요.'],
+      ['카드별 실적 목표 · 결제 예정일 D-Day', '자산·대출 탭의 카드 실적·결제 예정에서 카드마다 목표 실적과 결제일 보완값을 정해요. 결제 예정일까지 남은 날(D-Day)과 다음 달 결제 예정액을 보여줘요.'],
+      ['실적 제외 토글', '거래를 수정할 때 카드 실적에서 제외를 체크하면 실적에서만 빠지고 결제 예정액에는 남아요.'],
+    ] },
+    { id: 'assets', icon: '🏦', label: '자산', title: '자산·명세서 사용법', items: [
+      ['계좌·카드·대출 추가', '카드 한도·결제일, 대출 금리·월 이자, 계좌 키워드(예: 현대카드, 1234)를 넣으면 자동 매칭과 D-Day·이자 계산에 쓰여요.'],
+      ['현대카드 .xls · 엑셀/CSV 명세서', '위 📥 또는 명세서 가져오기에서 파일을 고르면 돼요. 현대카드 .xls(3행 헤더)도 자동으로 읽고, 2026. 12. 24 · 2026년 12월 23일 같은 날짜 표기도 인식해요.'],
+      ['가져오기 팁', '가져온 거래는 계좌·카드 키워드로 자동 매칭돼요. 맞는 카드·계좌가 없으면 먼저 이 탭에서 추가해 주세요. 읽지 못한 행은 건너뜀 사유와 원본 값을 보여줘요.'],
+      ['할부 완납 예정표', '할부 개월이 있는 거래로 회차·남은 금액·완납 예정 월을 계산해요.'],
+      ['데이트통장', '계좌를 💙 데이트통장으로 지정하면 공유 PIN을 아는 상대와 같은 내역을 봐요.'],
+    ] },
+    { id: 'review', icon: '🔔', label: '확인함', title: '확인함 사용법', items: [
+      ['개별 보기 · 묶어보기', '알림 자동입력과 명세서에서 확인이 필요한 거래가 모여요. 비슷한 알림이 2건 이상이면 묶어보기에서 한 묶음으로 정리해요.'],
+      ['추천 일괄 정리 (미리보기 수정)', '추천 카테고리로 한 번에 저장해요. 누르기 전에 미리보기에서 건별로 카테고리와 계좌를 고칠 수 있어요.'],
+      ['제외 — 패턴 자동 학습 · 서버 원천 차단', '필요 없는 알림은 제외를 누르면 같은 패턴을 기억해서 다음부터 숨겨요. 서버에도 수집 제외 규칙을 쌓아 원천 차단하고, 규칙은 수집 제외 규칙에서 볼 수 있어요.'],
+      ['복구함', '제외하거나 삭제한 알림은 복구함에서 되돌릴 수 있어요.'],
+      ['규칙 자동 학습', '카테고리를 지정해 확인 저장하면 같은 가맹점 자동 분류 규칙도 함께 쌓여요(규칙 자동 학습 체크).'],
+    ] },
+    { id: 'settings', icon: '⚙️', label: '설정', title: '설정 사용법', items: [
+      ['카테고리 수정', '카테고리 관리에서 수정을 누르면 이름·아이콘·색상·구분을 바꿔요. 거래·규칙·예산도 새 카테고리로 함께 옮겨져요.'],
+      ['카테고리 합치기', '2개 이상 고르고 합치면 거래와 규칙이 대상 카테고리로 옮겨진 뒤 원본이 지워져요. 새 이름으로 합치기도 돼요.'],
+      ['자동 분류 규칙', '확인함에서 카테고리를 지정해 저장하면 같은 가맹점 규칙이 여기에 쌓이고, 다음 알림부터 자동으로 분류돼요.'],
+      ['Supabase 동기화', '예산·카드 실적 설정·실적 제외·고정 템플릿을 폰과 PC에서 같은 값으로 써요. 처음 한 번만 Supabase SQL Editor에서 supabase/user_prefs_sync.sql을 실행하면 돼요. 안 했으면 이 기기에만 저장돼요.'],
+      ['백업', '이 기기에 저장된 설정 카드에서 JSON 설정 백업으로 내보내고, 기기를 바꿀 때 JSON 설정 복원으로 되돌려요.'],
+    ] },
+  ];
+  function helpListHTML(items) {
+    return `<ul class="help-list">${(items || []).map(it => `<li><b>${esc(it[0])}</b>${esc(it[1])}</li>`).join('')}</ul>`;
+  }
+  function helpModalHTML(m) {
+    const cur = HELP_TABS.find(t => t.id === (m && m.tab)) || HELP_TABS[0];
+    const others = HELP_TABS.filter(t => t.id !== cur.id);
+    const onCur = cur.id === safeTab(S.tab);
+    return `<div class="modal-backdrop" data-act="modal-backdrop">
+      <div class="modal help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div class="modal-head"><h3 class="modal-title" id="help-title">도움말</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
+        <div class="help-chips" role="tablist" aria-label="탭별 도움말">
+          ${HELP_TABS.map(t => `<button type="button" class="help-chip ${t.id === cur.id ? 'on' : ''}" data-act="help-tab" data-tab="${t.id}" role="tab" aria-selected="${t.id === cur.id}">${t.icon} ${esc(t.label)}</button>`).join('')}
+        </div>
+        <div class="modal-body help-body">
+          <section class="help-panel" data-help-panel="${cur.id}" role="tabpanel" aria-label="${esc(cur.label)} 도움말">
+            <div class="help-panel-head"><span class="help-panel-ico" aria-hidden="true">${cur.icon}</span><div><b>${esc(cur.title)}</b><small>${onCur ? '지금 보고 있는 탭이에요' : '다른 탭 도움말이에요'}</small></div></div>
+            ${helpListHTML(cur.items)}
+          </section>
+          <details class="help-all">
+            <summary>다른 탭 도움말 펼쳐 보기 (${others.length})</summary>
+            ${others.map(t => `<details class="help-acc" data-help-acc="${t.id}"><summary>${t.icon} ${esc(t.label)} — ${esc(t.title)}</summary>${helpListHTML(t.items)}</details>`).join('')}
+          </details>
+          <div class="help-foot">
+            <button type="button" class="btn btn-sm" data-act="help-banner-restore">💡 가이드 배너 다시 보기</button>
+            <button type="button" class="btn btn-primary btn-sm" data-act="modal-close">확인</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
   }
   function handleErr(e) {
     if (e instanceof AuthError) { authLost(); return; }
@@ -509,6 +618,7 @@
           <button class="nav-item ${S.tab === 'settings' ? 'active' : ''}" data-act="tab" data-tab="settings"><span class="ico">⚙️</span><span class="grow">설정</span></button>
         </nav>
         <div class="sidebar-foot">
+          <button class="btn btn-ghost btn-block btn-help" data-act="help-open" aria-label="도움말">? 도움말</button>
           <button class="btn btn-primary btn-block" data-act="open-tx-add">+ 거래 추가</button>
         </div>
       </aside>
@@ -518,6 +628,7 @@
           <div class="topbar-actions">
             <button class="icon-btn" data-act="open-import" aria-label="명세서 가져오기">📥</button>
             <button class="icon-btn" data-act="tab" data-tab="settings" aria-label="설정">⚙️</button>
+            <button class="icon-btn help-btn" data-act="help-open" aria-label="도움말" title="도움말">?</button>
             <button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래</button>
           </div>
         </header>
@@ -1928,6 +2039,7 @@
       <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}</div>
     </div>
     ${installBannerHTML()}
+    ${helpBannerHTML('dashboard')}
     <section class="hero-card">
       <div class="hero-label">예상 잔액</div>
       <div class="hero-value num">${won(st.expectedBalance)}</div>
@@ -2280,6 +2392,14 @@
     try { const a = JSON.parse(localStorage.getItem('ledger.dupHidden.v1') || '[]'); return Array.isArray(a) ? a.map(String) : []; }
     catch (e) { return []; }
   }
+  /* 마지막으로 중복을 정리한 시각 — 24시간 안에 중복이 0묶음이면 '중복 없음' 안내를 띄운다 (v24) */
+  function loadDupCleanAt() {
+    try { return Number(localStorage.getItem('ledger.dupCleanAt.v1')) || 0; } catch (e) { return 0; }
+  }
+  function markDupClean() {
+    S.dupCleanAt = Date.now();
+    try { localStorage.setItem('ledger.dupCleanAt.v1', String(S.dupCleanAt)); } catch (e) { }
+  }
   function saveDupHidden() {
     try { localStorage.setItem('ledger.dupHidden.v1', JSON.stringify(S.dupHidden || [])); } catch (e) { }
   }
@@ -2336,6 +2456,12 @@
       <span class="dup-txt"><b>중복 의심 ${groups.length}묶음 발견</b> · ${total}건</span>
       <span class="dup-go">정리 ›</span>
     </button></div>`;
+  }
+  function dupCleanNoteHTML(list, scope) {
+    if (!(list || []).length) return '';
+    if (!S.dupCleanAt || Date.now() - S.dupCleanAt > 24 * 3600 * 1000) return '';
+    if (detectDuplicates(list).length) return '';
+    return `<div class="dup-clean-note" id="dup-clean-${scope}" role="status"><span aria-hidden="true">✅</span><span>중복 의심 거래가 없어요. 새 거래가 들어오면 다시 확인할게요.</span></div>`;
   }
   function dupKeeperScore(t) {
     return (t.category_id ? 2 : 0) + (t.account_id ? 1 : 0) + (t.memo ? 0.5 : 0);
@@ -3074,7 +3200,12 @@
       <span>지출 <b class="num">${won(exp)}</b> · 수입 <b class="num">${won(inc)}</b>${canceledN ? ` · 취소 ${canceledN}건` : ''}</span>
       <span class="tx-summary-sort">정렬 ${esc(SORT_LABEL[f.sort || 'new'])}${f.excluded ? ' · 실적 제외만' : ''}</span>
     </div>`;
-    if (!filtered.length) return summary + `<div class="card">${emptyHTML('조건에 맞는 거래가 없어요', S.tx.length ? '필터를 바꿔 보세요.' : '거래를 추가하거나 명세서를 가져와 보세요.')}</div>`;
+    if (!filtered.length) {
+      const hasAny = S.tx.length > 0;
+      return summary + `<div class="card">${hasAny
+        ? nextEmptyHTML('🔎', '조건에 맞는 거래가 없어요', '필터를 바꾸거나 초기화해 보세요.', '<button class="btn btn-sm btn-primary" data-act="tx-filter-reset">↺ 필터 초기화</button>')
+        : nextEmptyHTML('🧾', '이 달에는 거래가 없어요', '거래를 추가하거나 카드 명세서를 가져오면 여기에 쌓여요.', '<button class="btn btn-sm btn-primary" data-act="open-tx-add">+ 거래 추가</button><button class="btn btn-sm" data-act="open-import">📥 명세서 가져오기</button>')}</div>`;
+    }
     const s = f.sort || 'new';
     if (s === 'amount_desc' || s === 'amount_asc') {
       return summary + `<div class="tx-group" data-sorted="amount">${filtered.map(rowFn).join('')}</div>`;
@@ -3110,7 +3241,9 @@
       <span>결제처 그룹 <b class="num">${groups.length}</b>개</span>
       <span class="tx-summary-sort">취소·이체 제외 · ${esc(monthLabel(S.month))}</span>
     </div>`;
-    if (!expTx.length) return summary + `<div class="card">${emptyHTML('모아볼 지출이 없어요', S.tx.length ? '이 달에 취소·이체를 뺀 지출 거래가 없어요. 필터를 바꿔 보세요.' : '거래를 추가하거나 명세서를 가져와 보세요.')}</div>`;
+    if (!expTx.length) return summary + `<div class="card">${S.tx.length
+      ? nextEmptyHTML('🛍', '모아볼 지출이 없어요', '이 달에 취소·이체를 뺀 지출 거래가 없어요. 필터를 바꿔 보세요.', '<button class="btn btn-sm btn-primary" data-act="tx-filter-reset">↺ 필터 초기화</button>')
+      : nextEmptyHTML('🛍', '모아볼 지출이 없어요', '거래를 추가하거나 명세서를 가져오면 결제처별로 묶어 드려요.', '<button class="btn btn-sm btn-primary" data-act="open-tx-add">+ 거래 추가</button><button class="btn btn-sm" data-act="open-import">📥 명세서 가져오기</button>')}</div>`;
     const rowFn = S.bulkMode ? txBulkRowHTML : txRowHTML;
     return summary + `<div class="mg-list">${groups.map(o => merchantGroupHTML(o, total, rowFn)).join('')}</div>`;
   }
@@ -3166,9 +3299,11 @@
       <div><div class="page-title">거래내역</div><div class="page-sub">지출 ${won(monthExpense)} · 수입 ${won(monthIncome)}</div></div>
       <div class="head-actions">${monthNav()}${S.month !== nowMonthKST() ? '<button class="btn btn-sm" data-act="month-now">이번 달</button>' : ''}<button class="btn btn-primary btn-sm" data-act="open-tx-add">+ 거래</button></div>
     </div>
+    ${helpBannerHTML('tx')}
     ${cancelFixBannerHTML()}
     ${similarBannerHTML(S.tx, 'tx')}
     ${dupBannerHTML(S.tx, 'tx')}
+    ${dupCleanNoteHTML(S.tx, 'tx')}
     <div class="tx-tools">
       <div class="seg tx-view-switch" role="tablist" aria-label="거래 보기 방식">
         <button class="${view === 'list' ? 'on' : ''}" data-act="tx-view" data-val="list" role="tab" aria-selected="${view === 'list'}" title="목록 보기">목록</button>
@@ -3295,9 +3430,9 @@
       <div class="card-head"><h3 class="card-title">📅 할부 완납 예정표</h3><span class="card-more">${st.instActive.length}건 진행 중 · 월 ${won(st.instMonthly)}</span></div>
       ${installmentScheduleHTML()}
     </section>
-    ${group('은행 · 현금', banks, '등록된 은행·현금 계좌가 없어요')}
+    ${group('은행 · 현금', banks, '아직 등록한 은행·현금 계좌가 없어요. 위 <b>+ 계좌·카드·대출 추가</b>로 먼저 넣으면 예상 잔액이 계산돼요.')}
     ${group('카드', cards, '등록된 카드가 없어요')}
-    ${group('대출', loans, '등록된 대출이 없어요')}
+    ${group('대출', loans, '등록된 대출이 없어요. 대출이 있으면 <b>+ 계좌·카드·대출 추가</b>에서 금리·월 이자와 함께 넣어 주세요.')}
     ${archived.length ? group('보관함', archived, '') : ''}`;
   }
 
@@ -3344,7 +3479,7 @@
     const targets = reviewBulkTargets().length;
     let body = '';
     if (!n) {
-      body = `<div class="card"><div class="empty"><span class="big">🎉</span>확인할 알림이 없어요<div style="margin-top:4px;font-size:12.5px">MacroDroid 알림이 들어오면 여기에서 카테고리를 지정할 수 있어요.</div></div></div>`;
+      body = `<div class="card">${nextEmptyHTML('🎉', '확인할 알림이 없어요', '새 결제 알림이 들어오면 여기에 쌓여요.<br>카테고리를 고르고 <b>확인 저장</b>을 누르면 같은 가맹점은 다음부터 자동 분류돼요.', '<button class="btn btn-sm btn-primary" data-act="open-tx-add">+ 거래 직접 추가</button><button class="btn btn-sm" data-act="tab" data-tab="settings">MacroDroid 연결 설정 →</button>')}</div>`;
     } else if (S.rvView === 'group') {
       const bg = buildReviewGroups(list);
       body = (bg.groups.length
@@ -3358,6 +3493,7 @@
     <div class="page-head">
       <div><div class="page-title">알림 확인함</div><div class="page-sub">확인할 내역 ${n}건 ${ignoreSyncSlotHTML()}</div></div>
     </div>
+    ${helpBannerHTML('review')}
     <div class="rv-topbar">
       <div class="rv-seg" role="tablist" aria-label="확인함 보기 방식">
         <button type="button" class="rv-seg-btn ${S.rvView === 'each' ? 'on' : ''}" data-act="rv-view" data-val="each" role="tab" aria-selected="${S.rvView === 'each'}">개별 보기</button>
@@ -3367,6 +3503,7 @@
     </div>
     ${reviewToolbarHTML(n)}
     ${n ? dupBannerHTML(list, 'review') : ''}
+    ${n ? dupCleanNoteHTML(list, 'review') : ''}
     ${n ? similarBannerHTML(list, 'review') : ''}
     ${body}${n ? bulkBarHTML('rv') : ''}`;
   }
@@ -3908,11 +4045,17 @@
     else if (m.type === 'dup') html = dupModalHTML(m);
     else if (m.type === 'catEdit') html = catEditModalHTML(m);
     else if (m.type === 'catMerge') html = catMergeModalHTML(m);
+    else if (m.type === 'help') html = helpModalHTML(m);
     if (!html) { S.modal = null; root.innerHTML = ''; unlockBodyScroll(); return; }
     root.innerHTML = html;
     lockBodyScroll();
     if (m.type === 'tx') syncTxFields();
     if (m.type === 'acc') syncAccFields();
+    if (m.type === 'help') {
+      // 좁은 화면에서 현재 탭 칩이 가로 스크롤 밖에 있으면 보이도록 가운데로 당긴다
+      const on = root.querySelector('.help-chip.on');
+      if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { } }
+    }
   }
 
   function exitModalHTML() {
@@ -4460,6 +4603,25 @@
         break;
       }
       case 'modal-close': closeModal(); break;
+      case 'help-open': openModal({ type: 'help', tab: safeTab(S.tab) }); break;
+      case 'help-tab': {
+        const hm = S.modal;
+        if (!hm || hm.type !== 'help') break;
+        const ht = HELP_TABS.find(t => t.id === el.dataset.tab);
+        if (ht && ht.id !== hm.tab) { hm.tab = ht.id; renderModal(); }
+        break;
+      }
+      case 'help-banner-close': {
+        if (!S.helpDismissed) { S.helpDismissed = true; saveHelpDismissed(true); render(); }
+        toast('안내를 닫았어요. ? 도움말에서 다시 볼 수 있어요');
+        break;
+      }
+      case 'help-banner-restore': {
+        S.helpDismissed = false; saveHelpDismissed(false);
+        closeModal(); render();
+        toast('가이드 배너를 다시 켰어요');
+        break;
+      }
       case 'exit-cancel': closeModal(); break;
       case 'exit-confirm': exitApp(); break;
       case 'tx-suggest': case 'rev-suggest': {
@@ -4593,7 +4755,7 @@
       case 'dup-open': {
         const scope = el.dataset.scope === 'review' ? 'review' : 'tx';
         const groups = detectDuplicates(scope === 'review' ? rvVisible() : S.tx);
-        if (!groups.length) { toast('중복 의심 거래가 없어요'); break; }
+        if (!groups.length) { toast('중복 의심 거래가 없어요. 새 거래가 들어오면 다시 확인할게요'); break; }
         openModal({ type: 'dup', scope, keep: {}, del: {}, busy: false });
         break;
       }
@@ -4602,6 +4764,7 @@
         if (!m || m.type !== 'dup' || m.busy) break;
         const key = el.dataset.key || '';
         if (key && !(S.dupHidden || []).includes(key)) { S.dupHidden = (S.dupHidden || []).concat(key); saveDupHidden(); }
+        markDupClean();
         closeModal();
         render();
         toast('이 묶음은 다시 알리지 않을게요');
@@ -4629,6 +4792,7 @@
           }
         } finally { m.busy = false; }
         closeModal();
+        if (ok > 0) markDupClean();
         try { await loadAll(); } catch (e) { handleErr(e); }
         toast(fail ? `중복 ${ok}건 삭제 · ${fail}건 실패` : `중복 ${ok}건을 정리했어요`, fail > 0);
         render();

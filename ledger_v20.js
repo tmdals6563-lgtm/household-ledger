@@ -450,7 +450,7 @@
       <div>
         <section class="card">
           <div class="card-head"><h3 class="card-title">${onlySubs ? '📺 구독 항목' : '📋 고정 지출 · 구독 항목'}</h3><span class="card-more">${showItems.length}개</span></div>
-          ${showItems.length ? showItems.map(f => `<div class="v20-fx-row"><span class="v20-fx-name">${esc(f.name)} <span class="mini-badge ${f.kind === 'subscription' ? 'v20-sub' : ''}">${f.kind === 'subscription' ? '구독' : '고정'}</span></span><span class="v20-fx-amt num">${won(f.amount)}</span><button class="icon-btn" type="button" data-act="v20-fx-del" data-id="${esc(f.id)}" aria-label="${esc(f.name)} 삭제">🗑️</button></div>`).join('') : `<div class="empty" style="padding:16px">${onlySubs ? '등록된 구독이 없어요' : '등록된 고정비 항목이 없어요'}</div>`}
+          ${showItems.length ? showItems.map(f => `<div class="v20-fx-row"><span class="v20-fx-name">${esc(f.name)} <span class="mini-badge ${f.kind === 'subscription' ? 'v20-sub' : ''}">${f.kind === 'subscription' ? '구독' : '고정'}</span></span><span class="v20-fx-amt num">${won(f.amount)}</span><button class="icon-btn" type="button" data-act="v20-fx-del" data-id="${esc(f.id)}" aria-label="${esc(f.name)} 삭제">🗑️</button></div>`).join('') : `<div class="empty" style="padding:16px">${onlySubs ? '아직 구독 항목이 없어요 — 아래에서 넷플릭스 같은 구독을 추가해 보세요' : '아직 고정비 항목이 없어요 — 아래에서 월세·통신비를 추가해 보세요'}</div>`}
           <div class="v20-fx-add">
             <input class="input" id="v20-fx-name" placeholder="예: 월세, 넷플릭스" aria-label="고정비 이름">
             <input class="input num" id="v20-fx-amount" type="number" inputmode="numeric" min="0" placeholder="월 금액" aria-label="월 금액">
@@ -463,12 +463,12 @@
       <div>
         <section class="card">
           <div class="card-head"><h3 class="card-title">🧾 할부 완납 예정</h3><span class="card-more">${fx.instRows.length}건 · 월 ${won(fx.instMonthly)}</span></div>
-          ${fx.instRows.length ? fx.instRows.map(r => `<div class="v20-fx-row"><span class="v20-fx-name">${esc(r.merchant)} <span class="mini-badge inst">${r.paid}/${r.months}회차</span><div class="v20-fx-sub">월 ${won(r.monthly)} · 남은 ${r.left}회 · 남은 금액 ${won(r.remain)}</div></span><span class="v20-fx-end">${r.endMonth ? `${Number(r.endMonth.slice(0, 4))}년 ${Number(r.endMonth.slice(5, 7))}월 완납` : '완납 예정 미상'}</span></div>`).join('') : `<div class="empty" style="padding:16px">진행 중인 할부가 없어요</div>`}
+          ${fx.instRows.length ? fx.instRows.map(r => `<div class="v20-fx-row"><span class="v20-fx-name">${esc(r.merchant)} <span class="mini-badge inst">${r.paid}/${r.months}회차</span><div class="v20-fx-sub">월 ${won(r.monthly)} · 남은 ${r.left}회 · 남은 금액 ${won(r.remain)}</div></span><span class="v20-fx-end">${r.endMonth ? `${Number(r.endMonth.slice(0, 4))}년 ${Number(r.endMonth.slice(5, 7))}월 완납` : '완납 예정 미상'}</span></div>`).join('') : `<div class="empty" style="padding:16px">진행 중인 할부가 없어요 — 거래에 할부 개월을 넣으면 여기에 올라와요</div>`}
           <p class="hint">회차는 자산·대출 화면의 할부 완납 예정표/dashboard 할부 요약에서 +1회차로 반영해요.</p>
         </section>
         <section class="card">
           <div class="card-head"><h3 class="card-title">🏦 대출 잔액 감소 추이</h3><span class="card-more">${fx.loans.length}건 · 월 이자 ${won(fx.loanInterest)}</span></div>
-          ${fx.loans.length ? fx.loans.map(loanTrendHTML).join('') : `<div class="empty" style="padding:16px">등록된 대출이 없어요</div>`}
+          ${fx.loans.length ? fx.loans.map(loanTrendHTML).join('') : `<div class="empty" style="padding:16px">등록된 대출이 없어요 — 자산·대출에서 대출을 추가하면 잔액 감소를 기록해요</div>`}
         </section>
       </div>
     </div>`;
